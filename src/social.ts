@@ -22,7 +22,7 @@ export function socialPost(href: string): Post | undefined {
 }
 
 // executeScript serializes this function. Keep its helpers inside the isolated world.
-export function scanSocialPost(post: Post, pageUrl: string, html?: string | null, selectionToken?: string | null) {
+export function scanSocialPost(post: Post, pageUrl: string, html?: string | null, selectionToken?: string | null,includeHls=false) {
   const sources = new Map<string, {quality:string;mediaKey?:string}>();
   const result = () => [...sources].map(([url, source]) => ({ url, ...source }));
   if (selectionToken && !/^[\da-f-]{36}$/.test(selectionToken)) return result();
@@ -47,7 +47,7 @@ export function scanSocialPost(post: Post, pageUrl: string, html?: string | null
     const allowed = post.site === 'X' ? host === 'video.twimg.com'
       : /(?:^|\.)fbcdn\.net$/.test(host) || (post.site === 'Instagram' && /(?:^|\.)cdninstagram\.com$/.test(host));
     const name = url.pathname.split('/').pop() ?? '';
-    if (!allowed || !name || (name.includes('.') && !/\.mp4$/i.test(name))) return;
+    if (!allowed || !name || (name.includes('.') && !/\.mp4$/i.test(name) && !(includeHls&&/\.m3u8$/i.test(name)))) return;
     if (['bytestart', 'byteend', 'range'].some(key => url.searchParams.has(key))) return;
     url.hash = '';
     const previous = sources.get(url.href);
@@ -68,6 +68,7 @@ export function scanSocialPost(post: Post, pageUrl: string, html?: string | null
     const mediaKey = 'Instagram:' + post.id + ':' + identity;
     for (const version of list(media.video_versions)) add(version.url, height(version.height), mediaKey);
     add(media.video_url, '', mediaKey);
+    if(includeHls){add(media.hls_playlist_url,'',mediaKey);add(media.hls_url,'',mediaKey);}
   }
   const selectedMediaId = post.site === 'X' && selectionToken
     ? /\/(?:ext_tw_video_thumb|amplify_video_thumb)\/(\d+)\//.exec(
@@ -83,7 +84,7 @@ export function scanSocialPost(post: Post, pageUrl: string, html?: string | null
       if (object(entities)) for (const media of list(entities.media)) {
         if (media.is_drm_protected === true || media.is_live_stream === true || !object(media.video_info)) continue;
         for (const variant of list(media.video_info.variants)) {
-          if (variant.content_type !== 'video/mp4' || typeof variant.url !== 'string') continue;
+          if ((variant.content_type !== 'video/mp4' && !(includeHls&&/^(?:application\/x-mpegURL|application\/vnd\.apple\.mpegurl)$/i.test(String(variant.content_type)))) || typeof variant.url !== 'string') continue;
           const identity = /^https:\/\/video\.twimg\.com\/(?:ext_tw_video|amplify_video|dm_video)\/(\d+)\//.exec(variant.url)?.[1];
           if (selectedMediaId && identity !== selectedMediaId) continue;
           const size = /\/(\d{1,5})x(\d{1,5})\//.exec(variant.url);
@@ -104,6 +105,7 @@ export function scanSocialPost(post: Post, pageUrl: string, html?: string | null
       const mediaKey = 'Facebook:' + post.id;
       add(legacy.browser_native_hd_url ?? legacy.playable_url_quality_hd, 'HD',mediaKey);
       add(legacy.browser_native_sd_url ?? legacy.playable_url, 'SD',mediaKey);
+      if(includeHls){add(legacy.hls_playlist_url,'',mediaKey);add(legacy.hls_url,'',mediaKey);}
       const fragment = node.videoDeliveryResponseFragment;
       if (object(fragment) && object(fragment.videoDeliveryResponseResult)) {
         for (const format of list(fragment.videoDeliveryResponseResult.progressive_urls)) add(format.progressive_url,'',mediaKey);

@@ -1,0 +1,135 @@
+# YouTube
+
+## Modo padrão: Snagly Local
+
+O YouTube usa agora um aplicativo auxiliar em Rust, conectado por Native Messaging.
+yt-dlp seleciona os formatos, administra o download e chama FFmpeg para produzir
+um fluxo MP4 ou MP3 entregue ao navegador por
+um endpoint temporário em loopback. O download é criado assim que esse endpoint
+está pronto, antes da extração e do processamento terminarem. O gerenciador recebe
+bytes enquanto FFmpeg processa, sem preparar o vídeo completo no OPFS da extensão.
+
+O conector deve ser instalado uma vez. Consulte [instalação e limites](../native/README.md).
+Sem o aplicativo, a janela exibe instruções e permanece aberta. O fechamento
+automático exige confirmação de bytes recebidos ou arquivo concluído no navegador.
+Uma interrupção permanece no resumo da sessão, inclusive depois de reabrir a janela.
+
+Testes controlados no Windows exercitam Native Messaging real, o conector Rust,
+HTTP chunked, downloads MP4/MP3, fechamento da janela durante o fluxo e falha do
+processo local. As ferramentas nesses testes são fixtures; isso não comprova
+compatibilidade universal com vídeos reais do YouTube.
+
+A instalação atualizada de yt-dlp (2026.11.23) foi validada com saída direta
+MP4 e MP3 no Short `_QJ1IqawagA`. Os primeiros bytes chegaram em aproximadamente
+3,5 segundos nessa execução; esse valor não é um benchmark nem garantia para
+outros vídeos. O instalador não atualiza ferramentas silenciosamente.
+
+O conector não interpreta mais JSON de formatos nem monta comandos por fonte:
+passa apenas a URL canônica e opções fixas ao yt-dlp. O próprio yt-dlp chama
+FFmpeg e produz a saída binária, sem esperar pelo arquivo completo. O endpoint
+local só confirma o fim do arquivo depois de uma saída bem-sucedida do yt-dlp.
+
+## Motor anterior no navegador
+
+O restante desta página descreve o motor anterior, preservado para diagnóstico
+com o parâmetro `engine=browser` na janela da extensão. Ele não é o fluxo padrão
+do YouTube com o aplicativo local instalado.
+
+O Snagly usa youtubei.js para interpretar os formatos do vídeo selecionado e
+oferece MP4 progressivo, SABR e HLS compatíveis, com conversão local para MP3.
+Não exige servidor nem aplicativo auxiliar. Veja os [limites do motor](streaming.md).
+
+O seletor SABR mostra as faixas disponíveis entre 144p e 2160p (4K), incluindo
+as opções de até 60 fps. Resoluções e taxas de quadros ausentes na fonte não são
+criadas por ampliação ou interpolação. Para resoluções altas, VP9 e AV1 podem
+ser remontados em MP4 junto com áudio AAC; a reprodução depende do codec no player.
+
+## Como testar
+
+1. Execute `npm run build` e recarregue a extensão no navegador.
+2. Atualize a página do YouTube para carregar o observador de sessão.
+3. Abra o vídeo ou Short e aguarde o carregamento do player antes de acionar o Snagly.
+4. Escolha MP4 ou MP3 e autorize o acesso à CDN quando solicitado.
+5. Aguarde a preparação em segundo plano. Você pode fechar a janela e reabrir o
+   Snagly na mesma publicação para acompanhar ou cancelar. Ao entregar o arquivo
+   ao navegador, a janela pode fechar automaticamente, conforme a preferência.
+
+Uma publicação é selecionada por busca; playlists não são baixadas em lote.
+SABR depende do contexto recente de reprodução da página, que pode ser reutilizado
+com o player pausado. A extensão não chama play nem seek. Uma sessão incompleta
+ou rejeitada pelo YouTube ainda pode impedir a conclusão. Mantenha a aba original
+aberta durante o processamento. Trocar de vídeo invalida o contexto pendente.
+
+## Segurança e limitações
+
+A identidade vem da URL ou do link escolhido e é conferida com o player.
+A consulta complementar usa o cliente WEB e a sessão na própria origem do YouTube,
+sem ler ou exportar cookies. Restrições reais de acesso são respeitadas.
+O módulo não executa scripts remotos do player; desafios de assinatura não resolvidos,
+lives, DRM e codecs incompatíveis continuam fora do suporte.
+
+O YouTube pode recusar a validação de uma sessão SABR mesmo quando o player
+reproduz o vídeo. Nesse caso, o trabalho termina com uma mensagem específica.
+Atualizar e reproduzir novamente pode fornecer outro contexto, mas não garante acesso.
+
+O observador conserva apenas dois corpos recentes do protocolo em memória, com
+limite e expiração. Tokens temporários não são persistidos nem registrados em logs.
+Detalhes de transporte, limites e limpeza estão em [streaming](streaming.md).
+As licenças ficam em YOUTUBEI-LICENSES.txt e STREAMING-LICENSES.txt no pacote.
+
+## Validação realizada
+
+No Chromium, o Short público `_QJ1IqawagA` concluiu os dois downloads nativos:
+
+| Saída | Resultado verificado |
+| --- | --- |
+| MP4 | 2.036.300 bytes; H.264 144 × 256 e AAC; aproximadamente 75 segundos |
+| MP3 | 1.204.558 bytes; áudio estéreo a 44.100 Hz; aproximadamente 75 segundos |
+
+A escolha de até 360p usou a resolução compatível disponível, sem ampliação.
+O vídeo `rX8Gz9LukkI` foi identificado e reproduzido, mas o servidor recusou a
+validação da sessão SABR do download. Esse exemplo continua sendo uma limitação.
+Esses resultados não comprovam cobertura geral do YouTube.
+
+Os testes controlados também verificam segmentos SABR, HLS MPEG-TS e MP4
+fragmentado, MP3, cancelamento, limpeza e rejeição de criptografia.
+O Firefox possui build, mas ainda precisa de validação manual do streaming.
+
+## Revisão de recursos em 2026-12-04
+
+Foram removidos o transporte que serializava respostas completas de até 8 MiB
+e o limite total de 1 GiB. A montagem intercala áudio e vídeo para evitar que
+uma faixa inteira fique aguardando a outra na memória. O limite passou a 16 GiB,
+com verificação prévia de espaço estimado. Isso não remove recusas do servidor.
+
+Os exemplos `Jg6ttqpg51M` (13:37), `fYmEUCBuuxQ` (45:35), `MubG6Ud7DwA` (6:50)
+e `NSlMvIKDPjo` (11:18) foram identificados em Chromium. As transferências
+iniciaram, mas receberam recusa de sessão SABR antes da conclusão. No primeiro,
+um teste mantendo o vídeo pausado chegou a aproximadamente 184 MiB.
+Os resultados de testes sintéticos, inclusive em 4K/60 fps, não comprovam
+que esses quatro exemplos já podem ser baixados por inteiro.
+
+## Recuperação de interrupções SABR
+
+A mensagem genérica que recomendava reproduzir o vídeo para qualquer falha
+foi substituída por motivos distintos, sem expor o texto bruto de exceções.
+Um pedido do servidor para renovar o player agora é atendido pela consulta WEB,
+incluindo o contexto de recarga do protocolo. Respostas HTTP de URLs expiradas
+chegam ao mecanismo de recuperação em vez de serem descartadas antes dele.
+O download mantém os leitores e as faixas já recebidas durante a renovação.
+
+Os testes controlados verificam downloads nativos completos após expiração e
+recarga, o limite de duas renovações, HTTP 429 e HTTP 503. Isso corrige lacunas
+locais da integração; a disponibilidade de uma sessão aceita pelo YouTube ainda
+depende do vídeo e da sessão real.
+
+Uma revisão posterior reproduziu uma espera circular quando o servidor entrega
+vários segmentos de vídeo antes do áudio. As faixas agora são drenadas para
+arquivos temporários independentes e consumidas pelo montador conforme necessário.
+O teste que travava com 24 MiB de vídeo antes do primeiro áudio passou a concluir
+o download. O timeout de leitura também passou a medir inatividade, sem interromper
+uma resposta que continue entregando dados após sessenta segundos.
+
+Se ainda ocorrer uma interrupção, a seção **Dados para diagnóstico** registra
+a etapa de download e categorias fixas da falha, sem URLs ou dados de sessão.
+Esses dados ajudam a distinguir o bloqueio local de uma recusa real do servidor.

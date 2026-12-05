@@ -11,6 +11,7 @@ h2 { font-size: 19px; margin: 0 0 5px; }
 #media { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 18px; }
 li { background: #1a2030; border: 1px solid #30384c; border-radius: 16px; overflow: hidden; }
 video { display: block; width: 100%; height: 240px; background: #080b11; object-fit: contain; }
+.stream-preview { display:block; width:100%; height:240px; object-fit:contain; background:#080b11; }
 .options { padding: 22px; }
 small { color: #9facc5; display: block; margin-bottom: 20px; }
 label { display: block; font-weight: 600; font-size: 14px; margin-top: 18px; }
@@ -28,3 +29,4 @@ button:disabled, select:disabled { opacity: .55; cursor: wait; }
 #diagnostics summary { cursor: pointer; }
 #diagnostic-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 @media(min-width: 740px) { li { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(280px,1fr); } video { height: 100%; min-height: 340px; max-height: 480px; } main { padding: 32px; } }
+@media(min-width:740px) { .stream-preview { height:100%; min-height:340px; max-height:480px; } }

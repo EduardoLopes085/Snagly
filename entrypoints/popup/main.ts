@@ -6,6 +6,8 @@ import { mountedXVariants, publicXVariants, validatedXVariants, xPublicOrigin } 
 import { mountedMetaVariants, validatedInstagramVariants } from '../../src/instagram-player';
 import { instagramSnapshot } from '../../src/instagram-snapshot';
 import { resolveMediaTarget } from '../../src/target';
+import { youtubeContext, youtubePlayerRequest } from '../../src/youtube-target';
+import {streamUrl,type StreamSpec} from '../../src/stream-types';
 
 const list = document.querySelector<HTMLUListElement>('#media')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
@@ -22,6 +24,7 @@ const sourceTab = Number(params.get('tab'));
 const chosenPost = params.get('post');
 const selectionToken = crypto.randomUUID();
 let scanGeneration = 0;
+const streamDisposers:(()=>void)[]=[];
 if (params.has('tab')) document.body.classList.add('window');
 const message = browser.i18n.getMessage.bind(browser.i18n);
 document.documentElement.lang = browser.i18n.getUILanguage();
@@ -46,6 +49,10 @@ async function scan(
   try {
     const tab = params.has('tab') ? await browser.tabs.get(sourceTab) : (await browser.tabs.query({ active: true, currentWindow: true }))[0];
     if (tab?.id === undefined) throw new Error();
+    if (tab.url && ['youtube.com','www.youtube.com','m.youtube.com'].includes(new URL(tab.url).hostname)) {
+      await scanYouTube(tab.id,generation);
+      return;
+    }
 
     const [injection] = await browser.scripting.executeScript({
       target: { tabId: tab.id },
@@ -53,6 +60,10 @@ async function scan(
     });
     const result = injection?.result;
     if (!result) throw new Error();
+    if (['youtube.com','www.youtube.com','m.youtube.com'].includes(new URL(result.pageUrl).hostname)) {
+      await scanYouTube(tab.id,generation);
+      return;
+    }
 
     if (result.ambiguous) {
       status.textContent = message('ambiguousMedia');
@@ -63,6 +74,16 @@ async function scan(
     const post = result.site ? {site:result.site,id:result.post?.id ?? 'video'} : undefined;
     const target = {tabId:tab.id};
     let social: ReturnType<typeof scanSocialPost> = [];
+    const hls=new Set<string>();
+    const rememberHls=(values:unknown)=>{
+      if(!post||!Array.isArray(values))return;
+      for(const item of values.slice(0,100)){
+        const raw=typeof item==='string'?item:item?.url;
+        const url=streamUrl(raw,post.site);
+        if(url&&/\.m3u8(?:[?#]|$)/i.test(url))hls.add(url);
+      }
+    };
+    rememberHls(result.urls);
     let selectedPlayerSources = false;
     let snapshot = previousSnapshot;
     let snapshotStatus = snapshot?.status ?? 'not-requested';
@@ -72,13 +93,14 @@ async function scan(
       const playerTask = !result.selectionToken ? Promise.resolve([]) : post.site === 'X'
         ? browser.scripting.executeScript({
           target,world:'MAIN',func:mountedXVariants,
-          args:[post.id === 'video' ? null : post.id,pageUrl,result.selectionToken],
+          args:[post.id === 'video' ? null : post.id,pageUrl,result.selectionToken,true],
         }).catch(() => [])
         : browser.scripting.executeScript({
           target,world:'MAIN',func:mountedMetaVariants,
-          args:[pageUrl,post.id === 'video' ? null : post.id,result.selectionToken,post.site],
+          args:[pageUrl,post.id === 'video' ? null : post.id,result.selectionToken,post.site,true],
         }).catch(() => []);
       const [player] = await playerTask;
+      rememberHls(player?.result);
       mountedStatus = player ? 'returned' : 'no-player-result';
       const mounted = post.site === 'X' ? validatedXVariants(player?.result)
         : validatedInstagramVariants(player?.result,post.site);
@@ -88,9 +110,10 @@ async function scan(
       selectedPlayerSources = mounted.length > 0 || direct.length > 0;
       if (!social.length && post.id !== 'video') {
         const [metadata] = await browser.scripting.executeScript({
-          target,func:scanSocialPost,args:[post,pageUrl,null,result.selectionToken],
+          target,func:scanSocialPost,args:[post,pageUrl,null,result.selectionToken,true],
         }).catch(() => []);
-        social = metadata?.result ?? [];
+        rememberHls(metadata?.result);
+        social = (metadata?.result ?? []).filter(item=>!(/\.m3u8(?:[?#]|$)/i.test(item.url)));
       }
       // Server-rendered metadata may contain several videos of a single tweet.
       const posterId = /\/(?:ext_tw_video_thumb|amplify_video_thumb)\/(\d+)\//.exec(result.posters[0] ?? '')?.[1];
@@ -104,8 +127,9 @@ async function scan(
         snapshot = {key:snapshotKey,status:snapshotStatus};
         if (response?.result?.html) {
           const [metadata] = await browser.scripting.executeScript({
-            target,func:scanSocialPost,args:[post,pageUrl,response.result.html,result.selectionToken],
+            target,func:scanSocialPost,args:[post,pageUrl,response.result.html,result.selectionToken,true],
           }).catch(() => []);
+          rememberHls(metadata?.result);
           social = validatedInstagramVariants(metadata?.result);
         }
       }
@@ -159,6 +183,10 @@ async function scan(
 
     const groups = groupChoices(choicesForDisplay);
     for (const group of groups) addDownload(group, result.posters);
+    if(!count&&post&&hls.size&&!result.protectedMedia){
+      await addStream({kind:'hls',scope:post.site,url:[...hls][0],filename:post.site+'-'+post.id+'.mp4'},'Vídeo · HLS',result.posters,pageUrl,generation);
+      count=1;
+    }
     if (result.site && !count && !result.protectedMedia && attempt < 3) {
       status.textContent = message('scanning');
       retryTimer = setTimeout(() => void scan(checkPublicPlayer, attempt + 1, snapshot), [500, 1000, 2000][attempt]);
@@ -168,7 +196,7 @@ async function scan(
     if (!count && result.site === 'X' && !result.post) notices.push(message('openTweet'));
     if (post?.site === 'Instagram' && count) notices.push(message('instagramAudio'));
     if (result.protectedMedia) notices.push(message('protectedMedia'));
-    if (result.streaming && !social.length && !instagram) notices.push(message('streaming'));
+    if (result.streaming && !count && !instagram) notices.push(message('streaming'));
     if ((post?.site === 'Facebook' || post?.site === 'X') && post.id !== 'video' && !count && !result.protectedMedia) {
       lookupSite = post.site;
       publicPlayer.textContent = message(post.site === 'X' ? 'xPublicPost' : 'facebookPlayer');
@@ -197,7 +225,79 @@ async function scan(
 
 type Choice = NonNullable<ReturnType<typeof progressiveMedia>> & { quality: string; mediaKey?: string };
 
+async function scanYouTube(tabId: number, generation: number) {
+  const target = {tabId};
+  const [context] = await browser.scripting.executeScript({
+    target,world:'MAIN',func:youtubeContext,args:[chosenPost,params.get('target')],
+  });
+  const selected = context?.result;
+  if (!selected?.id) {
+    status.textContent = 'Abra um vídeo ou Short do YouTube, ou clique com o botão direito no link do vídeo desejado.';
+    return;
+  }
+  if (selected.protectedMedia) { status.textContent = message('protectedMedia'); return; }
+  // An explicit parameter retains the browser-only engine for regression tests
+  // and troubleshooting. YouTube uses the local companion by default.
+  if(params.get('engine')!=='browser'){
+    const {renderLocalYouTube}=await import('../../src/local-ui');
+    if(generation!==scanGeneration)return;
+    streamDisposers.push(renderLocalYouTube(list,{videoId:selected.id,title:String(selected.response?.videoDetails?.title??'YouTube'),poster:'https://i.ytimg.com/vi/'+selected.id+'/hqdefault.jpg',sourceTab:tabId,closeAfterStart:()=>closeAfterStart.checked}));
+    status.textContent='Escolha a qualidade. O aplicativo local processa o vídeo enquanto o navegador recebe o arquivo. Não é preciso manter o vídeo reproduzindo.';
+    return;
+  }
+  const {youtubeFormats,lookupYouTube,mergeYouTubeResults} = await import('../../src/youtube');
+  let media = youtubeFormats(selected.response,selected.id);
+  let requestStatus = 'not-requested';
+  if (!media.videos.length && !media.sabr && !media.hlsUrl && media.status !== 'live' && media.status !== 'restricted') {
+    try {
+      const fetched = await lookupYouTube(selected.id,async body => {
+        const [response] = await browser.scripting.executeScript({
+          target,world:'MAIN',func:youtubePlayerRequest,args:[selected.pageUrl,selected.id!,body],
+        });
+        return response?.result;
+      });
+      requestStatus = fetched.status;
+      media = mergeYouTubeResults(media,fetched);
+    } catch { requestStatus = 'failed'; }
+  }
+  const [current] = await browser.scripting.executeScript({target,func:() => location.href});
+  if (generation !== scanGeneration) return;
+  if (current?.result !== selected.pageUrl) { status.textContent = message('pageChanged'); return; }
+  if(media.sabr||media.hlsUrl){
+    await addStream({kind:media.sabr?'sabr':'hls',scope:'YouTube',sabr:media.sabr,url:media.hlsUrl,filename:'YouTube-'+selected.id+'.mp4'},media.title,media.posters,selected.pageUrl,generation);
+    status.textContent='Modo de processamento no navegador. O arquivo será preparado antes da entrega ao gerenciador de downloads.';
+  } else if (media.videos.length || media.audioUrl) {
+    const choices = media.videos.length ? media.videos : [{
+      url:media.audioUrl!,quality:'',filename:'YouTube-'+selected.id+'.m4a',
+      host:new URL(media.audioUrl!).host,mediaKey:'YouTube:'+selected.id,
+    }];
+    addDownload(choices,media.posters,{title:media.title,audioUrl:media.audioUrl,videoUnavailable:!media.videos.length});
+    status.textContent = media.videos.length
+      ? 'YouTube: as opções MP4 incluem áudio. Resoluções com faixas separadas ainda não estão disponíveis.'
+      : 'Este vídeo possui faixas separadas. A conversão para MP3 está disponível; juntar áudio e vídeo ainda não é suportado.';
+  } else {
+    status.textContent = media.status === 'live' ? 'Transmissões ao vivo e gravações de lives do YouTube ainda não são suportadas.'
+      : media.status === 'adaptive-stream' ? 'O player pode reproduzir este vídeo, mas o YouTube o entrega por streaming SABR. Esse formato ainda não é suportado para download pelo Snagly.'
+      : media.status === 'player-challenge' ? 'O player pode reproduzir este vídeo, mas suas fontes exigem processamento de assinatura ainda não suportado pelo Snagly.'
+      : media.status === 'separate-tracks' ? 'O YouTube disponibilizou apenas vídeo sem áudio. Juntar faixas separadas ainda não é suportado pelo Snagly.'
+      : media.status === 'client-error' ? 'A consulta ao player do YouTube falhou. Reproduza o vídeo e tente buscar novamente.'
+      : media.status === 'restricted' ? 'O YouTube restringiu o acesso a este vídeo ou solicitou confirmação de acesso. Tente novamente mais tarde.'
+      : 'O YouTube não disponibilizou uma fonte compatível nesta busca. Reproduza o vídeo e tente novamente. Fontes que exigem decifrar o player ou juntar faixas ainda não são suportadas.';
+    diagnostics.hidden = false;
+    diagnosticText.textContent = JSON.stringify({version:browser.runtime.getManifest().version,site:'YouTube',
+      postIdentified:true,playerRead:!!selected.response,pagePlayable:media.playable,
+      publicationClient:'WEB',publicationRequest:requestStatus,result:media.status},null,2);
+  }
+}
+
+async function addStream(spec:Omit<StreamSpec,'maxHeight'>,title:string,posters:string[],pageUrl:string,generation:number) {
+  const {renderStreamCard}=await import('../../src/stream-ui');
+  if(generation!==scanGeneration)return;
+  streamDisposers.push(renderStreamCard(list,spec,{title,poster:posters[0],sourceTab,pageUrl,closeAfterStart:()=>closeAfterStart.checked}));
+}
+
 function releasePreviews() {
+  for(const dispose of streamDisposers.splice(0))dispose();
   for (const preview of list.querySelectorAll('video')) {
     preview.pause();
     preview.removeAttribute('src');
@@ -257,29 +357,33 @@ function groupChoices(choices: Choice[]) {
   return [...groups.values()].map(group => group.sort((a,b) => rank(b.quality) - rank(a.quality)));
 }
 
-function addDownload(choices: Choice[], posters: string[]) {
+function addDownload(choices: Choice[], posters: string[], options?: {title?:string;audioUrl?:string;videoUnavailable?:boolean}) {
   const candidate = choices[0];
   if (!candidate) return;
   const item = document.createElement('li');
   const preview = document.createElement('video');
   const mediaId = /\/(?:ext_tw_video|amplify_video)\/(\d+)\//.exec(candidate.url)?.[1];
-  const poster = posters.find(url => mediaId && url.includes('/' + mediaId + '/'));
+  const poster = mediaId ? posters.find(url => url.includes('/' + mediaId + '/')) : posters[0];
   if (poster) preview.poster = poster;
   preview.controls = true;
   preview.muted = true;
   preview.preload = 'metadata';
   preview.playsInline = true;
-  preview.src = choices[choices.length - 1]!.url;
+  if (!options?.videoUnavailable) preview.src = choices[choices.length - 1]!.url;
   const panel = document.createElement('div');
   panel.className = 'options';
   const title = document.createElement('h2');
-  title.textContent = 'Vídeo ' + (list.children.length + 1);
+  title.textContent = options?.title || 'Vídeo ' + (list.children.length + 1);
   const origin = document.createElement('small');
   origin.textContent = candidate.host;
   const videoLabel = document.createElement('label');
   videoLabel.textContent = 'Vídeo · MP4';
   const resolution = document.createElement('select');
   resolution.append(new Option('Escolha a resolução para baixar', ''));
+  if (options?.videoUnavailable) {
+    resolution.options[0]!.textContent = 'Áudio e vídeo separados — MP4 indisponível';
+    resolution.disabled = true;
+  }
   for (const [index, choice] of choices.entries()) resolution.append(new Option(choice.quality || 'Original', String(index)));
   preview.addEventListener('loadedmetadata', () => {
     const index = choices.findIndex(choice => choice.url === preview.src);
@@ -318,7 +422,8 @@ function addDownload(choices: Choice[], posters: string[]) {
   audio.addEventListener('change', async () => {
     if (!audio.value) return;
     const [bitrate, sampleRate] = audio.value.split('-').map(Number);
-    const origin = new URL(candidate.url).origin + '/*';
+    const audioUrl = options?.audioUrl ?? candidate.url;
+    const origin = new URL(audioUrl).origin + '/*';
     // Keep the permission request in the select's user gesture.
     const granted = await browser.permissions.request({origins:[origin]}).catch(() => false);
     if (!granted) { feedback.textContent = 'Permita acesso ao arquivo para converter o áudio.'; audio.value = ''; return; }
@@ -329,11 +434,11 @@ function addDownload(choices: Choice[], posters: string[]) {
     feedback.textContent = 'Convertendo áudio localmente… mantenha esta janela aberta.';
     try {
       const { convertMp3 } = await import('../../src/audio');
-      const blob = await convertMp3(candidate.url, bitrate!, sampleRate!, progress => { feedback.textContent = progress; });
+      const blob = await convertMp3(audioUrl, bitrate!, sampleRate!, progress => { feedback.textContent = progress; });
       await startDownload(await audioDownloadUrl(blob), candidate.filename.replace(/\.[^.]+$/,'.mp3'));
       feedback.textContent = message('started');
     } catch (error) { feedback.textContent = error instanceof Error ? error.message : 'Falha ao converter o áudio.'; }
-    finally { audio.disabled = false; resolution.disabled = false; refresh.disabled = false; audio.value = ''; }
+    finally { audio.disabled = false; resolution.disabled = !!options?.videoUnavailable; refresh.disabled = false; audio.value = ''; }
   });
   panel.append(title,origin,videoLabel,audioLabel,feedback);
   item.append(preview,panel);

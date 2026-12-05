@@ -1,0 +1,642 @@
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    env,
+    io::{self, Read, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const MAX_MESSAGE: usize = 64 * 1024;
+const MAX_OUTPUT: u64 = 16 * 1024 * 1024 * 1024;
+type Shared = Arc<Mutex<io::Stdout>>;
+
+#[derive(Clone, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    #[serde(rename = "type")]
+    kind: String,
+    id: Option<String>,
+    video_id: Option<String>,
+    height: Option<u32>,
+    fps: Option<u32>,
+    audio: Option<Audio>,
+    origin: Option<String>,
+}
+#[derive(Clone, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Audio {
+    bitrate: u32,
+    sample_rate: u32,
+}
+struct Tools {
+    ytdlp: PathBuf,
+    ffmpeg: PathBuf,
+    runtime: Option<(String, PathBuf)>,
+}
+struct Job {
+    id: String,
+    cancel: AtomicBool,
+    finished: AtomicBool,
+    children: Mutex<Vec<Child>>,
+    activity: Mutex<Instant>,
+}
+
+fn send(output: &Shared, message: Value) {
+    if let Ok(bytes) = serde_json::to_vec(&message) {
+        if bytes.len() > MAX_MESSAGE {
+            return;
+        }
+        if let Ok(mut out) = output.lock() {
+            let _ = out
+                .write_all(&(bytes.len() as u32).to_ne_bytes())
+                .and_then(|_| out.write_all(&bytes))
+                .and_then(|_| out.flush());
+        }
+    }
+}
+fn read_message(input: &mut impl Read) -> io::Result<Option<Request>> {
+    let mut first = [0];
+    if input.read(&mut first)? == 0 {
+        return Ok(None);
+    }
+    let mut size = [0; 4];
+    size[0] = first[0];
+    input.read_exact(&mut size[1..])?;
+    let length = u32::from_ne_bytes(size) as usize;
+    if length == 0 || length > MAX_MESSAGE {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid frame"));
+    }
+    let mut bytes = vec![0; length];
+    input.read_exact(&mut bytes)?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid message"))
+}
+fn valid_id(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+fn valid_origin(value: &str) -> bool {
+    if let Some(id) = value
+        .strip_prefix("chrome-extension://")
+        .and_then(|s| s.strip_suffix('/'))
+    {
+        return id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b));
+    }
+    value
+        .strip_prefix("moz-extension://")
+        .and_then(|s| s.strip_suffix('/'))
+        .is_some_and(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+}
+fn validate(request: &Request) -> bool {
+    request.kind == "start"
+        && request.id.as_deref().is_some_and(|id| {
+            id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        })
+        && request
+            .video_id
+            .as_deref()
+            .is_some_and(|id| valid_id(id, 11))
+        && request
+            .height
+            .is_some_and(|h| [144, 240, 360, 480, 720, 1080, 1440, 2160].contains(&h))
+        && request.fps.is_some_and(|fps| (1..=60).contains(&fps))
+        && request.audio.as_ref().is_none_or(|a| {
+            [128, 192, 320].contains(&a.bitrate) && [44100, 48000].contains(&a.sample_rate)
+        })
+        && request.origin.as_ref().is_none_or(|o| valid_origin(o))
+}
+fn tool(name: &str) -> Option<PathBuf> {
+    let filename = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    let own = env::current_exe().ok()?.parent()?.join(&filename);
+    if own.is_file() {
+        return Some(own);
+    }
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|dir| dir.join(&filename))
+        .find(|p| p.is_file())
+}
+fn tools() -> Option<Tools> {
+    Some(Tools {
+        ytdlp: tool("yt-dlp")?,
+        ffmpeg: tool("ffmpeg")?,
+        runtime: tool("deno")
+            .map(|p| ("deno".into(), p))
+            .or_else(|| tool("node").map(|p| ("node".into(), p))),
+    })
+}
+fn command(path: &PathBuf) -> Command {
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+fn cancel(job: &Job) {
+    job.cancel.store(true, Ordering::SeqCst);
+    if let Ok(mut children) = job.children.lock() {
+        for child in children.iter_mut() {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                continue;
+            }
+            #[cfg(windows)]
+            {
+                let killer = PathBuf::from(
+                    env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()),
+                )
+                .join("System32/taskkill.exe");
+                let _ = command(&killer)
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .output();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+fn spawn(mut cmd: Command, job: &Job) -> Result<(u32, std::process::ChildStdout), String> {
+    if job.cancel.load(Ordering::SeqCst) {
+        return Err("Download cancelado.".into());
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|_| "Não foi possível iniciar as ferramentas locais.".to_owned())?;
+    let output = child.stdout.take().ok_or("Falha no fluxo local.")?;
+    // Drain stderr without persisting signed URLs, tokens, or arbitrary diagnostics.
+    if let Some(mut stderr) = child.stderr.take() {
+        thread::spawn(move || {
+            let _ = io::copy(&mut stderr, &mut io::sink());
+        });
+    }
+    let pid = child.id();
+    job.children
+        .lock()
+        .map_err(|_| "Falha no processo local.")?
+        .push(child);
+    if job.cancel.load(Ordering::SeqCst) {
+        cancel(job);
+        return Err("Download cancelado.".into());
+    }
+    Ok((pid, output))
+}
+fn wait(pid: u32, job: &Job) -> Result<(), String> {
+    loop {
+        if job.cancel.load(Ordering::SeqCst) {
+            return Err("Download cancelado ou sem resposta.".into());
+        }
+        let state = {
+            let mut children = job
+                .children
+                .lock()
+                .map_err(|_| "Falha no processo local.")?;
+            children
+                .iter_mut()
+                .find(|child| child.id() == pid)
+                .ok_or("Processo local ausente.")?
+                .try_wait()
+                .map_err(|_| "Falha ao finalizar processo local.")?
+        };
+        if let Some(status) = state {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err("A ferramenta local não conseguiu concluir este vídeo. Verifique se yt-dlp está atualizado e se o vídeo está acessível.".into())
+            };
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+}
+fn format_selector(request: &Request) -> String {
+    if request.audio.is_some() {
+        return "bestaudio/best".into();
+    }
+    let h = request.height.unwrap_or(720);
+    let fps = request.fps.unwrap_or(60);
+    format!("bestvideo[height<={h}][fps<={fps}]+bestaudio[ext=m4a]/bestvideo[height<={h}][fps<={fps}]+bestaudio/best[height<={h}][fps<={fps}]")
+}
+// yt-dlp owns extraction, format selection, downloading and its FFmpeg child.
+// Only validated scalar settings enter this command; no URLs/options from pages.
+fn download_command(request: &Request, tools: &Tools) -> Command {
+    let mut cmd = command(&tools.ytdlp);
+    cmd.args([
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-cache-dir",
+        "--no-playlist",
+        "--quiet",
+        "--no-progress",
+        "--no-warnings",
+        "--socket-timeout",
+        "15",
+        "--retries",
+        "2",
+        "--fragment-retries",
+        "2",
+        "--match-filter",
+        "!is_live & !was_live & duration <= 7200",
+        "--downloader",
+        "ffmpeg",
+        "--ffmpeg-location",
+    ])
+    .arg(&tools.ffmpeg);
+    cmd.args(["--format", &format_selector(request)]);
+    if let Some((name, path)) = &tools.runtime {
+        cmd.args(["--js-runtimes", &format!("{}:{}", name, path.display())]);
+    }
+    // Applied to every FFmpeg input. HTTPS derives the TLS hostname from its URL.
+    // No file/http/crypto/data inputs, browser cookies, or shell execution.
+    cmd.args([
+        "--downloader-args",
+        "ffmpeg_i:-tls_verify 1 -protocol_whitelist https,tls,tcp -rw_timeout 30000000 -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5",
+    ]);
+    let output_args = if let Some(audio) = &request.audio {
+        format!(
+            "ffmpeg_o:-vn -c:a libmp3lame -b:a {}k -ar {} -f mp3",
+            audio.bitrate, audio.sample_rate
+        )
+    } else {
+        // Override yt-dlp's stdout MPEG-TS default; keep FFmpeg's stream copy.
+        "ffmpeg_o:-movflags +frag_keyframe+empty_moov+default_base_moof -f mp4".into()
+    };
+    cmd.args(["--downloader-args", &output_args, "--output", "-", "--"]);
+    cmd.arg(format!(
+        "https://www.youtube.com/watch?v={}",
+        request.video_id.as_deref().unwrap()
+    ));
+    cmd
+}
+fn stream_media(
+    mut socket: TcpStream,
+    request: &Request,
+    job: &Job,
+    tools: &Tools,
+) -> Result<(), String> {
+    let (pid, mut stdout) = spawn(download_command(request, tools), job)?;
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let count = stdout
+            .read(&mut buffer)
+            .map_err(|_| "O fluxo de mídia local foi interrompido.")?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        if total > MAX_OUTPUT {
+            return Err("O vídeo excedeu o limite de 16 GB.".into());
+        }
+        if job.cancel.load(Ordering::SeqCst) {
+            return Err("Download cancelado.".into());
+        }
+        // A terminating zero chunk is sent only after a successful yt-dlp exit.
+        // A truncated response therefore fails in the native download manager.
+        write!(socket, "{count:x}\r\n")
+            .and_then(|_| socket.write_all(&buffer[..count]))
+            .and_then(|_| socket.write_all(b"\r\n"))
+            .map_err(|_| "O navegador encerrou o download.".to_owned())?;
+        *job.activity
+            .lock()
+            .map_err(|_| "Falha no trabalho local.")? = Instant::now();
+    }
+    wait(pid, job)?;
+    if total == 0 {
+        return Err("A ferramenta local não produziu mídia.".into());
+    }
+    socket
+        .write_all(b"0\r\n\r\n")
+        .map_err(|_| "O navegador encerrou o download.".to_owned())?;
+    let _ = socket.shutdown(Shutdown::Write);
+    Ok(())
+}
+fn read_http(socket: &mut TcpStream) -> io::Result<String> {
+    socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(30)))?;
+    let mut data = Vec::new();
+    let mut byte = [0];
+    while data.len() < 16384 {
+        socket.read_exact(&mut byte)?;
+        data.push(byte[0]);
+        if data.ends_with(b"\r\n\r\n") {
+            return String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData.into());
+        }
+    }
+    Err(io::ErrorKind::InvalidData.into())
+}
+fn serve(
+    listener: TcpListener,
+    token: String,
+    request: Request,
+    job: Arc<Job>,
+    output: Shared,
+    tools: Tools,
+) {
+    let filename = format!(
+        "YouTube-{}.{}",
+        request.video_id.as_deref().unwrap(),
+        if request.audio.is_some() {
+            "mp3"
+        } else {
+            "mp4"
+        }
+    );
+    let endpoint = format!("/{token}/{filename}");
+    let host = listener.local_addr().unwrap().to_string();
+    let started = Instant::now();
+    while !job.cancel.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(120) {
+        match listener.accept() {
+            Ok((mut socket, address)) => {
+                if !address.ip().is_loopback() {
+                    continue;
+                }
+                let Ok(headers) = read_http(&mut socket) else {
+                    continue;
+                };
+                let mut lines = headers.split("\r\n");
+                let first = lines.next().unwrap_or("");
+                let values: Vec<_> = lines
+                    .filter_map(|line| line.split_once(':'))
+                    .map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string()))
+                    .collect();
+                let valid = first == format!("GET {endpoint} HTTP/1.1")
+                    && values.iter().any(|(k, v)| k == "host" && v == &host)
+                    && !values.iter().any(|(k, v)| {
+                        k == "range"
+                            || k == "origin"
+                                && request
+                                    .origin
+                                    .as_deref()
+                                    .is_none_or(|o| o.trim_end_matches('/') != v)
+                    });
+                if !valid {
+                    let _ = socket.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    continue;
+                }
+                let mime = if request.audio.is_some() {
+                    "audio/mpeg"
+                } else {
+                    "video/mp4"
+                };
+                let headers = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Disposition: attachment; filename=\"{filename}\"\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
+                let result = socket
+                    .write_all(headers.as_bytes())
+                    .map_err(|_| "O navegador encerrou o download.".to_owned())
+                    .and_then(|_| stream_media(socket, &request, &job, &tools));
+                match result {
+                    Ok(()) => send(&output, json!({"type":"complete","id":job.id})),
+                    Err(message) => {
+                        cancel(&job);
+                        send(
+                            &output,
+                            json!({"type":"error","id":job.id,"message":message}),
+                        );
+                    }
+                }
+                job.finished.store(true, Ordering::SeqCst);
+                return;
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(50))
+            }
+            Err(_) => break,
+        }
+    }
+    cancel(&job);
+    job.finished.store(true, Ordering::SeqCst);
+    send(
+        &output,
+        json!({"type":"error","id":job.id,"message":"O navegador não abriu o download local a tempo."}),
+    );
+}
+fn start(request: Request, output: Shared) -> Result<Arc<Job>, String> {
+    if !validate(&request) {
+        return Err("Pedido de download inválido.".into());
+    }
+    let tools = tools().ok_or("Instale yt-dlp e FFmpeg junto ao Snagly Local.")?;
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|_| "Não foi possível abrir a conexão local.")?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|_| "Falha na conexão local.")?;
+    let mut random = [0; 32];
+    getrandom::fill(&mut random).map_err(|_| "Não foi possível criar a chave local.")?;
+    let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let id = request.id.clone().unwrap();
+    let job = Arc::new(Job {
+        id: id.clone(),
+        cancel: AtomicBool::new(false),
+        finished: AtomicBool::new(false),
+        children: Mutex::new(vec![]),
+        activity: Mutex::new(Instant::now()),
+    });
+    let filename = format!(
+        "YouTube-{}.{}",
+        request.video_id.as_deref().unwrap(),
+        if request.audio.is_some() {
+            "mp3"
+        } else {
+            "mp4"
+        }
+    );
+    let url = format!(
+        "http://127.0.0.1:{}/{token}/{filename}",
+        listener.local_addr().unwrap().port()
+    );
+    send(
+        &output,
+        json!({"type":"ready","id":id,"url":url,"filename":filename}),
+    );
+    let active = job.clone();
+    let monitor = job.clone();
+    thread::spawn(move || serve(listener, token, request, active, output, tools));
+    thread::spawn(move || {
+        let began = Instant::now();
+        while !monitor.finished.load(Ordering::SeqCst) && !monitor.cancel.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_secs(1));
+            if began.elapsed() > Duration::from_secs(7200)
+                || monitor
+                    .activity
+                    .lock()
+                    .map(|t| t.elapsed() > Duration::from_secs(90))
+                    .unwrap_or(true)
+            {
+                cancel(&monitor);
+                break;
+            }
+        }
+    });
+    Ok(job)
+}
+fn main() {
+    let output = Arc::new(Mutex::new(io::stdout()));
+    let mut input = io::stdin();
+    let mut active: Option<Arc<Job>> = None;
+    send(
+        &output,
+        json!({"type":"hello","version":"0.1.0","available":tools().is_some()}),
+    );
+    while let Ok(Some(request)) = read_message(&mut input) {
+        if request.kind == "cancel" {
+            if let Some(job) = &active {
+                if request.id.as_deref() == Some(&job.id) {
+                    cancel(job);
+                }
+            }
+            continue;
+        }
+        if active.as_ref().is_some_and(|job| {
+            !job.finished.load(Ordering::SeqCst) && !job.cancel.load(Ordering::SeqCst)
+        }) {
+            send(
+                &output,
+                json!({"type":"error","id":request.id,"message":"Aguarde o download local atual terminar."}),
+            );
+            continue;
+        }
+        let id = request.id.clone();
+        match start(request, output.clone()) {
+            Ok(job) => active = Some(job),
+            Err(message) => send(&output, json!({"type":"error","id":id,"message":message})),
+        }
+    }
+    if let Some(job) = active {
+        cancel(&job);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn request() -> Request {
+        serde_json::from_value(json!({"type":"start","id":"12345678-1234-1234-1234-123456789abc","video_id":"aqz-KE-bpKQ","height":2160,"fps":60})).unwrap()
+    }
+    fn args(request: &Request) -> Vec<String> {
+        download_command(
+            request,
+            &Tools {
+                ytdlp: PathBuf::from("yt-dlp"),
+                ffmpeg: PathBuf::from("path with spaces/ffmpeg"),
+                runtime: Some(("node".into(), PathBuf::from("path with spaces/node"))),
+            },
+        )
+        .get_args()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect()
+    }
+    #[test]
+    fn extension_origins_and_tls_are_explicitly_restricted() {
+        let mut r = request();
+        r.origin = Some("https://example.com/".into());
+        assert!(!validate(&r));
+        r.origin = Some(format!("chrome-extension://{}/", "a".repeat(32)));
+        assert!(validate(&r));
+        let a = args(&r);
+        assert!(a
+            .iter()
+            .any(|s| s.contains("-tls_verify 1 -protocol_whitelist https,tls,tcp")));
+        assert!(!a.iter().any(|s| s == "--no-check-certificates"));
+    }
+    #[test]
+    fn messages_are_bounded_and_framed() {
+        let bytes = serde_json::to_vec(&json!({"type":"cancel","id":"a"})).unwrap();
+        let mut frame = (bytes.len() as u32).to_ne_bytes().to_vec();
+        frame.extend(bytes);
+        assert_eq!(
+            read_message(&mut &frame[..]).unwrap().unwrap().kind,
+            "cancel"
+        );
+        assert!(read_message(&mut &(MAX_MESSAGE as u32 + 1).to_ne_bytes()[..]).is_err());
+    }
+    #[test]
+    fn only_video_ids_and_known_parameters_are_accepted() {
+        let mut r = request();
+        assert!(validate(&r));
+        r.video_id = Some("https://evil.test".into());
+        assert!(!validate(&r));
+        r = request();
+        r.height = Some(4320);
+        assert!(!validate(&r));
+        r = request();
+        r.audio = Some(Audio {
+            bitrate: 1,
+            sample_rate: 1,
+        });
+        assert!(!validate(&r));
+    }
+    #[test]
+    fn only_canonical_youtube_url_and_fixed_options_reach_ytdlp() {
+        let a = args(&request());
+        assert_eq!(
+            a.last().unwrap(),
+            "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+        );
+        assert!(a.windows(2).any(|p| p == ["--output", "-"]));
+        assert!(a.windows(2).any(|p| p == ["--downloader", "ffmpeg"]));
+        assert!(a
+            .windows(2)
+            .any(|p| p == ["--ffmpeg-location", "path with spaces/ffmpeg"]));
+        assert!(a
+            .windows(2)
+            .any(|p| p == ["--js-runtimes", "node:path with spaces/node"]));
+        assert!(a
+            .windows(2)
+            .any(|p| p == ["--match-filter", "!is_live & !was_live & duration <= 7200"]));
+        for option in [
+            "--ignore-config",
+            "--no-plugin-dirs",
+            "--no-cache-dir",
+            "--no-playlist",
+        ] {
+            assert!(a.iter().any(|s| s == option));
+        }
+        for forbidden in [
+            "--dump-single-json",
+            "--skip-download",
+            "--cookies-from-browser",
+            "--exec",
+            "--enable-file-urls",
+        ] {
+            assert!(!a.iter().any(|s| s == forbidden));
+        }
+    }
+    #[test]
+    fn video_is_streamed_as_fragmented_mp4_and_audio_is_converted() {
+        let mut r = request();
+        let a = args(&r);
+        assert!(a.iter().any(|s| s.contains("[height<=2160][fps<=60]")));
+        assert!(a
+            .iter()
+            .any(|s| s == "ffmpeg_o:-movflags +frag_keyframe+empty_moov+default_base_moof -f mp4"));
+        assert!(!a.iter().any(|s| s.contains("libx264")));
+        r.audio = Some(Audio {
+            bitrate: 192,
+            sample_rate: 48000,
+        });
+        let a = args(&r);
+        assert!(a.windows(2).any(|p| p == ["--format", "bestaudio/best"]));
+        assert!(a
+            .iter()
+            .any(|s| s == "ffmpeg_o:-vn -c:a libmp3lame -b:a 192k -ar 48000 -f mp3"));
+    }
+}

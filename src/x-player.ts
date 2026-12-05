@@ -1,6 +1,6 @@
 // Executed on demand in the page world, where the mounted player owns its props.
 // Return only candidate URLs. The extension revalidates them in its own context.
-export function mountedXVariants(postId: string | null, pageUrl: string, token?: string | null) {
+export function mountedXVariants(postId: string | null, pageUrl: string, token?: string | null, includeHls=false) {
   const found = new Set<string>();
   if (location.href !== pageUrl || (postId !== null && !/^\d+$/.test(postId)) ||
       !/^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$/.test(location.hostname)) return [];
@@ -52,7 +52,9 @@ export function mountedXVariants(postId: string | null, pageUrl: string, token?:
             const url = variant.url ?? variant.src;
             if (typeof url !== 'string' || url.length > 16384) continue;
             const match = /^https:\/\/video\.twimg\.com\/(?:ext_tw_video|amplify_video|dm_video)\/(\d+)\/(?:pu\/)?vid\/(?:avc1\/)?\d+x\d+\/[\w.-]+\.mp4(?:\?|$)/i.exec(url);
-            if (match && (!posterId || posterId === match[1]) && found.size < 32) found.add(url);
+            const hls=includeHls?/^https:\/\/video\.twimg\.com\/(?:ext_tw_video|amplify_video|dm_video)\/(\d+)\/(?:pu\/)?pl\/[\w.-]+\.m3u8(?:\?|$)/i.exec(url):null;
+            const identity=match?.[1]??hls?.[1];
+            if (identity && (!posterId || posterId === identity) && found.size < 32) found.add(url);
           }
         }
       }

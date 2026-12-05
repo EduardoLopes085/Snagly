@@ -2,7 +2,7 @@
 
 **Gostou do vídeo? Leve com você.**
 
-Baixe vídeos e extraia áudio do X/Twitter, Instagram e Facebook direto no navegador. Clique com o botão direito, confira a prévia e escolha a resolução ou a qualidade do MP3.
+Baixe vídeos e extraia áudio do X/Twitter, Instagram e Facebook direto no navegador. No YouTube, o **Snagly Local** processa as faixas enquanto o gerenciador do navegador recebe o arquivo. Escolha a resolução ou a qualidade do MP3 e acompanhe pelos downloads do navegador.
 
 <p align="center">
   <img src="https://img.shields.io/badge/extens%C3%A3o-Manifest_V3-6366f1" alt="Extensão Manifest V3">
@@ -44,8 +44,13 @@ No MP3, mantenha a janela aberta durante a conversão. Ela fecha automaticamente
 | **X / Twitter** | Versões MP4 vinculadas ao tuíte escolhido, com resoluções agrupadas e identificação da publicação para evitar misturar vídeos das respostas. |
 | **Instagram** | Vídeos de publicações, Reels e carrosséis, incluindo players carregados no feed, Explorar e publicações abertas pela DM. |
 | **Facebook** | Fontes progressivas de vídeos, Reels e links Watch, com versões SD e HD quando disponíveis. |
+| **YouTube — Snagly Local** | Aplicativo auxiliar em Rust com yt-dlp e FFmpeg: até **4K e 60 fps**, quando disponíveis. O navegador recebe o arquivo enquanto as faixas são processadas. MP4 sem recodificar vídeo e conversão para MP3. Requer instalação do conector e ferramentas atualizadas. |
 
 A cobertura depende das fontes que cada publicação disponibiliza. No Instagram, abra a publicação compartilhada pela DM para carregar o player quando o cartão da mensagem ainda não expuser os dados do vídeo.
+
+No YouTube, o modo padrão usa o **Snagly Local**, um conector instalado uma vez no computador. A extensão envia somente o ID do vídeo e as opções escolhidas. O yt-dlp administra a seleção dos formatos e o download, usando FFmpeg para gerar o fluxo entregue ao navegador, sem esperar o vídeo inteiro ficar pronto na extensão. Não há servidor externo do Snagly, exportação de cookies nem exigência de manter o player reproduzindo. [Instalação do conector](native/README.md) · [Escopo e validação do YouTube](docs/youtube.md).
+
+O motor de streaming no navegador continua disponível para outras redes e para diagnóstico do YouTube. Nesse motor, SABR e HLS compatíveis são montados em segundo plano antes da entrega ao gerenciador nativo. [Formatos, limites e limpeza](docs/streaming.md).
 
 O clique com o botão direito identifica o player escolhido no feed, na publicação ou na conversa. Quando há vários vídeos elegíveis, o Snagly pede que você clique diretamente no desejado. A busca prioriza o player e sua fonte direta, consultando os metadados da publicação quando faltam resultados locais. Os endereços são validados antes de oferecer o download. A identificação em DM depende das fontes progressivas que o player ou a publicação compartilhada disponibilizam.
 
@@ -89,6 +94,8 @@ O Snagly busca a mídia quando você abre sua janela ou solicita uma nova busca.
 - **Menu e downloads.** As permissões `contextMenus` e `downloads` permitem oferecer o atalho de botão direito e entregar os arquivos ao navegador.
 - **Consultas opcionais.** O acesso ao serviço público do X e aos domínios de mídia usados na conversão depende da autorização correspondente.
 - **Sessão do Instagram.** A consulta aos metadados usa sua sessão na própria origem do Instagram.
+- **YouTube.** O acesso fica restrito a `youtube.com`, `www.youtube.com` e `m.youtube.com`. O acesso à CDN `googlevideo.com` é opcional, solicitado ao usar conversão ou streaming. Para SABR, um observador guarda em memória até dois corpos recentes do protocolo, de até 128 KiB cada, por até trinta minutos; não lê cookies da conta nem persiste tokens.
+- **Aplicativo local.** A permissão Native Messaging conecta a extensão somente ao conector registrado para seu ID. O fluxo de mídia passa por um endpoint temporário em `127.0.0.1`, com chave aleatória. O último resultado do download é guardado na sessão do navegador, sem URLs ou tokens, para não desaparecer ao fechar a janela.
 
 As consultas públicas do X e do Facebook são feitas sem cookies. A extensão opera sem servidor próprio e sem telemetria. Os dados de detecção ficam temporariamente em memória, e o navegador administra seu histórico de downloads.
 
@@ -102,15 +109,21 @@ Se a falha continuar, abra **Dados para diagnosticar esta busca**, quando dispon
 
 | Recurso | Condição atual |
 | --- | --- |
-| Download de vídeo | Depende de uma fonte progressiva compatível disponível na publicação. |
+| Download de vídeo | Depende de uma fonte progressiva ou de streaming compatível disponível na publicação. |
 | Conversão para MP3 | Arquivo de entrada de até **64 MB** e áudio de até **10 minutos**. O navegador precisa conseguir decodificar a faixa de áudio. |
 | Memória durante a conversão | O áudio é decodificado em memória. O processamento usa um worker, encerrado ao terminar. |
 | Áudio separado no Instagram | O vídeo salvo pode ficar sem som quando a plataforma fornece as faixas separadamente. |
-| HLS, DASH e conteúdo protegido | Indisponíveis nesta versão. |
+| HLS | Conteúdo gravado sem criptografia, MPEG-TS ou MP4 fragmentado, com vídeo H.264, VP9 ou AV1 e áudio AAC. |
+| SABR | Até 4K e 60 fps; H.264, VP9 ou AV1 com AAC. Depende da sessão e pode ser recusado pelo YouTube mesmo com o player reproduzindo. |
+| Streaming MP4 | Um trabalho por vez, até 16 GiB e duas horas; processamento até duas horas. SABR pode precisar de espaço temporário de até aproximadamente duas vezes o arquivo estimado. |
+| DASH, DRM, HDR e outros codecs | Indisponíveis nesta versão. |
+| YouTube | Sem lives, resolução de desafios remotos do player ou acesso a conteúdo restrito. [Limitações verificadas](docs/youtube.md). |
 
 ## 🛠️ Para quem desenvolve
 
 O projeto usa **TypeScript, WXT e Manifest V3**, com builds para Chrome e Firefox. A interface usa HTML, CSS e DOM nativos. A conversão MP3 usa `@breezystack/lamejs` em um worker carregado sob demanda.
+
+O motor de streaming usa `googlevideo` e `mediabunny` sob demanda, com escrita incremental no armazenamento privado da extensão. As licenças acompanham o pacote. O Chrome requer versão 116 ou superior; o streaming em Firefox ainda precisa de validação manual.
 
 ```sh
 npm ci
@@ -143,7 +156,8 @@ O roadmap completo organiza as próximas funções, melhorias e critérios de co
 - [x] Conversão local para MP3.
 - [x] Extratores para X, Instagram e Facebook.
 - [ ] Ampliar a cobertura com testes em mais publicações e navegadores.
-- [ ] Implementar o motor HLS e validar a união de faixas separadas.
+- [x] Implementar o motor HLS e SABR com união de faixas compatíveis.
+- [ ] Ampliar a cobertura SABR e validar streaming no Firefox.
 - [ ] Evoluir armazenamento e retomada de trabalhos.
 - [ ] Preparar a distribuição nas lojas de extensões.
 

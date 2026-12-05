@@ -5,6 +5,7 @@ export function mountedMetaVariants(
   postId?: string | null,
   token?: string | null,
   site: 'Instagram' | 'Facebook' = 'Instagram',
+  includeHls=false,
 ) {
   const platformHost = site === 'Instagram' ? 'instagram.com' : 'facebook.com';
   if (location.href !== pageUrl || location.hostname.replace(/^(?:www|m|mobile)\./, '') !== platformHost) return [];
@@ -54,7 +55,8 @@ export function mountedMetaVariants(
     if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port ||
         !/(^|\.)(cdninstagram\.com|fbcdn\.net)$/.test(parsed.hostname) ||
         (site === 'Facebook' && !/(^|\.)fbcdn\.net$/.test(parsed.hostname)) ||
-        /\.(?:m3u8|mpd|m4s|ts|jpg|jpeg|png|webp)$/i.test(parsed.pathname) ||
+        /\.(?:mpd|m4s|ts|jpg|jpeg|png|webp)$/i.test(parsed.pathname) ||
+        (!includeHls&&/\.m3u8$/i.test(parsed.pathname)) ||
         ['bytestart','byteend','range'].some(key => parsed.searchParams.has(key))) return;
     const quality = typeof height === 'number' && height > 0 && height <= 16384 ? height + 'p'
       : height === 'HD' || height === 'SD' ? height : '';
@@ -87,6 +89,7 @@ export function mountedMetaVariants(
       add(value.playable_url_quality_hd, 'HD');
       add(value.hd_src, 'HD');
       add(value.sd_src, 'SD');
+      if(includeHls){add(value.hls_playlist_url);add(value.hls_url);add(value.hlsManifestUrl);}
       if (value.content_type === 'video/mp4' || value.mimeType === 'video/mp4') add(value.src ?? value.url);
       if (Array.isArray(value.video_versions)) {
         for (const version of value.video_versions.slice(0, 16)) {
