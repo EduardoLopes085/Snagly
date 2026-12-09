@@ -70,6 +70,14 @@ desregistrar todos os navegadores, o diretório de instalação pode ser removid
 6. Cancelar no Snagly ou no navegador encerra os processos. Fechar a janela da
    extensão não encerra o download. Fechar o navegador encerra o conector.
 
+O relay usa buffers fixos e respeita a velocidade de leitura do navegador.
+Conexões aceitas saem explicitamente do modo não bloqueante no Windows, para
+não interromper transferências maiores quando o buffer do socket fica cheio.
+Diagnósticos das ferramentas são classificados em memória usando linhas de
+até 4 KiB. Somente códigos de erro conhecidos são enviados à extensão; os
+diagnósticos brutos não são persistidos nem encaminhados. O erro específico
+é preservado quando o navegador também informa uma interrupção do arquivo.
+
 Não há exportação de cookies, leitura de perfis do navegador, servidor externo
 do Snagly nem execução via shell. Configurações globais de yt-dlp são ignoradas.
 A URL de entrada é construída a partir do ID validado, sempre em

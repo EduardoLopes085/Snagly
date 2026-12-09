@@ -1,8 +1,9 @@
+mod diagnostics;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     env,
-    io::{self, Read, Write},
+    io::{self, BufWriter, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -47,6 +48,7 @@ struct Job {
     finished: AtomicBool,
     children: Mutex<Vec<Child>>,
     activity: Mutex<Instant>,
+    failure: Arc<Mutex<Option<&'static str>>>,
 }
 
 fn send(output: &Shared, message: Value) {
@@ -174,7 +176,10 @@ fn cancel(job: &Job) {
         }
     }
 }
-fn spawn(mut cmd: Command, job: &Job) -> Result<(u32, std::process::ChildStdout), String> {
+fn spawn(
+    mut cmd: Command,
+    job: &Job,
+) -> Result<(u32, std::process::ChildStdout, thread::JoinHandle<()>), String> {
     if job.cancel.load(Ordering::SeqCst) {
         return Err("Download cancelado.".into());
     }
@@ -182,12 +187,27 @@ fn spawn(mut cmd: Command, job: &Job) -> Result<(u32, std::process::ChildStdout)
         .spawn()
         .map_err(|_| "Não foi possível iniciar as ferramentas locais.".to_owned())?;
     let output = child.stdout.take().ok_or("Falha no fluxo local.")?;
-    // Drain stderr without persisting signed URLs, tokens, or arbitrary diagnostics.
-    if let Some(mut stderr) = child.stderr.take() {
-        thread::spawn(move || {
-            let _ = io::copy(&mut stderr, &mut io::sink());
-        });
-    }
+    let mut stderr = child.stderr.take().ok_or("Falha no fluxo local.")?;
+    let failure = job.failure.clone();
+    let diagnostics = thread::spawn(move || {
+        let mut parser = diagnostics::Diagnostics::default();
+        let mut chunk = [0u8; 4096];
+        while let Ok(count) = stderr.read(&mut chunk) {
+            if count == 0 {
+                break;
+            }
+            if let Some(code) = parser.feed(&chunk[..count]) {
+                if let Ok(mut value) = failure.lock() {
+                    *value = Some(code);
+                }
+            }
+        }
+        if let Some(code) = parser.finish() {
+            if let Ok(mut value) = failure.lock() {
+                *value = Some(code);
+            }
+        }
+    });
     let pid = child.id();
     job.children
         .lock()
@@ -197,7 +217,7 @@ fn spawn(mut cmd: Command, job: &Job) -> Result<(u32, std::process::ChildStdout)
         cancel(job);
         return Err("Download cancelado.".into());
     }
-    Ok((pid, output))
+    Ok((pid, output, diagnostics))
 }
 fn wait(pid: u32, job: &Job) -> Result<(), String> {
     loop {
@@ -252,6 +272,10 @@ fn download_command(request: &Request, tools: &Tools) -> Command {
         "2",
         "--fragment-retries",
         "2",
+        "--extractor-retries",
+        "2",
+        "--retry-sleep",
+        "extractor:exp=1:4",
         "--match-filter",
         "!is_live & !was_live & duration <= 7200",
         "--downloader",
@@ -286,14 +310,19 @@ fn download_command(request: &Request, tools: &Tools) -> Command {
     cmd
 }
 fn stream_media(
-    mut socket: TcpStream,
+    socket: &mut TcpStream,
     request: &Request,
     job: &Job,
     tools: &Tools,
+    output: &Shared,
 ) -> Result<(), String> {
-    let (pid, mut stdout) = spawn(download_command(request, tools), job)?;
+    let (pid, mut stdout, diagnostics) = spawn(download_command(request, tools), job)?;
+    // Coalesce the chunk header, payload and CRLF into one socket write. Buffer
+    // size stays fixed; backpressure propagates to yt-dlp/FFmpeg via stdout.
+    let mut socket = BufWriter::with_capacity(64 * 1024 + 32, socket);
     let mut buffer = [0u8; 64 * 1024];
     let mut total = 0u64;
+    let mut progress = Instant::now();
     loop {
         let count = stdout
             .read(&mut buffer)
@@ -313,30 +342,49 @@ fn stream_media(
         write!(socket, "{count:x}\r\n")
             .and_then(|_| socket.write_all(&buffer[..count]))
             .and_then(|_| socket.write_all(b"\r\n"))
+            .and_then(|_| socket.flush())
             .map_err(|_| "O navegador encerrou o download.".to_owned())?;
+        if total == count as u64 || progress.elapsed() >= Duration::from_secs(1) {
+            send(
+                output,
+                json!({"type":"progress","id":job.id,"stage":"receiving","bytes":total}),
+            );
+            progress = Instant::now();
+        }
         *job.activity
             .lock()
             .map_err(|_| "Falha no trabalho local.")? = Instant::now();
     }
+    let _ = diagnostics.join();
     wait(pid, job)?;
     if total == 0 {
         return Err("A ferramenta local não produziu mídia.".into());
     }
     socket
         .write_all(b"0\r\n\r\n")
+        .and_then(|_| socket.flush())
         .map_err(|_| "O navegador encerrou o download.".to_owned())?;
-    let _ = socket.shutdown(Shutdown::Write);
+    let _ = socket.get_ref().shutdown(Shutdown::Write);
     Ok(())
 }
 fn read_http(socket: &mut TcpStream) -> io::Result<String> {
+    // Windows may inherit the listener's nonblocking mode on accepted sockets.
+    // Writes must wait for browser backpressure, rather than fail WouldBlock.
+    socket.set_nonblocking(false)?;
+    socket.set_nodelay(true)?;
     socket.set_read_timeout(Some(Duration::from_secs(3)))?;
     socket.set_write_timeout(Some(Duration::from_secs(30)))?;
     let mut data = Vec::new();
-    let mut byte = [0];
+    let mut chunk = [0; 1024];
     while data.len() < 16384 {
-        socket.read_exact(&mut byte)?;
-        data.push(byte[0]);
-        if data.ends_with(b"\r\n\r\n") {
+        let remaining = (16384 - data.len()).min(chunk.len());
+        let count = socket.read(&mut chunk[..remaining])?;
+        if count == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        data.extend_from_slice(&chunk[..count]);
+        if let Some(end) = data.windows(4).position(|s| s == b"\r\n\r\n") {
+            data.truncate(end + 4);
             return String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData.into());
         }
     }
@@ -402,15 +450,23 @@ fn serve(
                 let result = socket
                     .write_all(headers.as_bytes())
                     .map_err(|_| "O navegador encerrou o download.".to_owned())
-                    .and_then(|_| stream_media(socket, &request, &job, &tools));
+                    .and_then(|_| stream_media(&mut socket, &request, &job, &tools, &output));
                 match result {
                     Ok(()) => send(&output, json!({"type":"complete","id":job.id})),
                     Err(message) => {
+                        let code = if message.contains("16 GB") {
+                            "limit"
+                        } else {
+                            job.failure.lock().ok().and_then(|v| *v).unwrap_or(
+                                if message.contains("não produziu mídia") {
+                                    "unsupported"
+                                } else {
+                                    "processing"
+                                },
+                            )
+                        };
+                        send(&output, json!({"type":"error","id":job.id,"code":code}));
                         cancel(&job);
-                        send(
-                            &output,
-                            json!({"type":"error","id":job.id,"message":message}),
-                        );
                     }
                 }
                 job.finished.store(true, Ordering::SeqCst);
@@ -426,7 +482,7 @@ fn serve(
     job.finished.store(true, Ordering::SeqCst);
     send(
         &output,
-        json!({"type":"error","id":job.id,"message":"O navegador não abriu o download local a tempo."}),
+        json!({"type":"error","id":job.id,"code":"timeout"}),
     );
 }
 fn start(request: Request, output: Shared) -> Result<Arc<Job>, String> {
@@ -449,6 +505,7 @@ fn start(request: Request, output: Shared) -> Result<Arc<Job>, String> {
         finished: AtomicBool::new(false),
         children: Mutex::new(vec![]),
         activity: Mutex::new(Instant::now()),
+        failure: Arc::new(Mutex::new(None)),
     });
     let filename = format!(
         "YouTube-{}.{}",
@@ -481,6 +538,9 @@ fn start(request: Request, output: Shared) -> Result<Arc<Job>, String> {
                     .map(|t| t.elapsed() > Duration::from_secs(90))
                     .unwrap_or(true)
             {
+                if let Ok(mut reason) = monitor.failure.lock() {
+                    *reason = Some("timeout");
+                }
                 cancel(&monitor);
                 break;
             }
@@ -510,7 +570,7 @@ fn main() {
         }) {
             send(
                 &output,
-                json!({"type":"error","id":request.id,"message":"Aguarde o download local atual terminar."}),
+                json!({"type":"error","id":request.id,"code":"busy"}),
             );
             continue;
         }
@@ -556,6 +616,32 @@ mod tests {
             .iter()
             .any(|s| s.contains("-tls_verify 1 -protocol_whitelist https,tls,tcp")));
         assert!(!a.iter().any(|s| s == "--no-check-certificates"));
+    }
+    #[test]
+    fn accepted_connection_waits_for_fragmented_http_headers() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(b"GET /test HTTP/1.1\r\n").unwrap();
+            thread::sleep(Duration::from_millis(40));
+            stream.write_all(b"Host: 127.0.0.1\r\n\r\n").unwrap();
+        });
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(1))
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        assert_eq!(
+            read_http(&mut stream).unwrap(),
+            "GET /test HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        );
+        client.join().unwrap();
     }
     #[test]
     fn messages_are_bounded_and_framed() {

@@ -29,6 +29,28 @@ passa apenas a URL canônica e opções fixas ao yt-dlp. O próprio yt-dlp chama
 FFmpeg e produz a saída binária, sem esperar pelo arquivo completo. O endpoint
 local só confirma o fim do arquivo depois de uma saída bem-sucedida do yt-dlp.
 
+### Acompanhamento e recuperação
+
+O início é confirmado pelos bytes recebidos no navegador, mesmo quando a
+extração leva mais de 30 segundos. A consulta ocorre uma vez por segundo até
+essa confirmação e é encerrada junto com o trabalho. Durante o download,
+o conector envia contagens de bytes limitadas a uma atualização por segundo;
+a interface não inventa percentual ou tempo restante sem conhecer o tamanho.
+
+Falhas do yt-dlp são classificadas localmente usando linhas limitadas a 4 KiB.
+Apenas códigos conhecidos chegam à extensão: os diagnósticos brutos, URLs
+assinadas e caminhos locais não são armazenados nem mostrados. Problemas de
+acesso, conexão, formato, certificado, instalação e disco têm orientações
+distintas. As instruções de instalação abrem automaticamente apenas quando
+há problema de instalação. Uma nova tentativa reinicia o download do início.
+
+No Windows, conexões aceitas são explicitamente configuradas para esperar
+pelo navegador, respeitando o timeout de escrita. O relay agrupa cabeçalho e
+conteúdo de cada bloco em um buffer fixo de aproximadamente 64 KiB. Isso
+evita falhas por escrita não bloqueante sem acumular o vídeo em RAM. O custo
+total de CPU e RAM também depende do yt-dlp, FFmpeg e formato escolhido;
+essas mudanças não constituem um benchmark de consumo ou velocidade.
+
 ## Motor anterior no navegador
 
 O restante desta página descreve o motor anterior, preservado para diagnóstico

@@ -80,8 +80,9 @@ export default defineBackground(() => {
   browser.downloads.onChanged.addListener(delta=>{
     if(delta.state?.current!=='complete'&&delta.state?.current!=='interrupted')return;
     const state=delta.state.current;
-    void local.terminal(delta.id,state);
-    void writeDownload(record=>record?.downloadId===delta.id?{...record,phase:state==='complete'?'complete':'error',text:state==='complete'?'Download concluído no navegador.':'O navegador interrompeu o download. Consulte seus downloads e tente novamente.',updated:Date.now()}:record);
+    void local.terminal(delta.id,state,delta.error?.current).then(handled=>{
+      if(!handled)void writeDownload(record=>record?.downloadId===delta.id&&!['error','cancelled','complete'].includes(record.phase)?{...record,phase:state==='complete'?'complete':'error',text:state==='complete'?'Download concluído no navegador.':'O navegador interrompeu o download. Consulte seus downloads e tente novamente.',updated:Date.now()}:record);
+    });
     if(firefoxHost){void firefoxHost.terminal(delta.id,state);return;}
     if(import.meta.env.BROWSER!=='firefox')void browser.runtime.sendMessage({to:'snagly-stream-host',type:'terminal',downloadId:delta.id,state}).catch(()=>{});
   });

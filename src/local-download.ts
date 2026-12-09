@@ -1,68 +1,156 @@
 import {browser} from 'wxt/browser';
-import {confirmNativeDownload} from './native-download';
+import {nativeDownloadAccepted} from './native-download';
 import {writeDownload} from './download-session';
+import {browserErrorCode, localError, type LocalErrorCode} from './local-errors';
 import type {StreamEvent} from './stream-types';
-import {validLocalRequest,validLocalUrl,type LocalDownloadRequest} from './local-types';
+import {validLocalRequest, validLocalUrl, type LocalDownloadRequest} from './local-types';
 
-export function createLocalDownloader(){
-  let active:{request:LocalDownloadRequest;port:ReturnType<typeof browser.runtime.connectNative>;downloadId?:number;closed:boolean;failed:boolean;ready:boolean;phase:string;text:string}|undefined;
-  const publish=async(id:string,phase:StreamEvent['phase'],text:string,downloadId?:number)=>{
-    if(active?.request.id===id){active.text=text;if(phase!=='progress')active.phase=phase;}
-    await writeDownload(record=>record?.id===id?{...record,phase:phase==='progress'?record.phase:phase,text,updated:Date.now(),downloadId:downloadId??record.downloadId}:record);
-    void browser.runtime.sendMessage({type:'snagly-stream-event',jobId:id,phase,text,downloadId}).catch(()=>{});
+type Connection = {
+  request: LocalDownloadRequest; port: ReturnType<typeof browser.runtime.connectNative>;
+  downloadId?: number; closed: boolean; failed: boolean; ready: boolean; started: boolean;
+  phase: string; text: string; code?: LocalErrorCode;
+  poll?: ReturnType<typeof setTimeout>; interrupt?: ReturnType<typeof setTimeout>;
+  lastProgress: number;
+};
+
+export function createLocalDownloader() {
+  let active: Connection | undefined;
+  let starting = false;
+  const publish = async (connection: Connection, phase: StreamEvent['phase'], text: string, code?: LocalErrorCode) => {
+    if (connection.closed) return;
+    connection.text = text;
+    connection.code = code;
+    if (phase !== 'progress') connection.phase = phase;
+    const {id} = connection.request;
+    const downloadId = connection.downloadId;
+    await writeDownload(record => record?.id === id ? {...record, phase: phase === 'progress' ? record.phase : phase, text, code, updated: Date.now(), downloadId: downloadId ?? record.downloadId} : record);
+    void browser.runtime.sendMessage({type: 'snagly-stream-event', jobId: id, phase, text, code, downloadId}).catch(() => {});
   };
-  const close=(connection:NonNullable<typeof active>)=>{if(connection.closed)return;connection.closed=true;connection.port.disconnect();if(active===connection)active=undefined;};
-  const fail=async(connection:NonNullable<typeof active>,text:string)=>{
-    if(connection.closed||connection.failed)return;connection.failed=true;
-    if(connection.downloadId!==undefined)await browser.downloads.cancel(connection.downloadId).catch(()=>{});
-    await publish(connection.request.id,'error',text,connection.downloadId);close(connection);
+  const close = (connection: Connection) => {
+    if (connection.closed) return;
+    connection.closed = true;
+    clearTimeout(connection.poll);
+    clearTimeout(connection.interrupt);
+    connection.port.disconnect();
+    if (active === connection) active = undefined;
+  };
+  const fail = async (connection: Connection, code: LocalErrorCode) => {
+    if (connection.closed || connection.failed) return;
+    connection.failed = true;
+    clearTimeout(connection.poll);
+    clearTimeout(connection.interrupt);
+    if (connection.downloadId !== undefined) await browser.downloads.cancel(connection.downloadId).catch(() => {});
+    await publish(connection, 'error', localError(code).text, code);
+    close(connection);
+  };
+  // One query per second until actual browser bytes arrive, without a fixed
+  // 30-second cutoff. Extraction may take longer on a slow connection.
+  const confirm = async (connection: Connection) => {
+    if (connection.closed || connection.failed || connection.downloadId === undefined) return;
+    try {
+      const [item] = await browser.downloads.search({id: connection.downloadId});
+      if (connection.closed || connection.failed) return;
+      if (item?.state === 'interrupted') {
+        // Terminal events allow the helper's specific diagnostic to arrive first.
+        if (!connection.interrupt) {
+          if (item.error === 'USER_CANCELED') await cancel(connection.request.id);
+          else connection.interrupt = setTimeout(() => void fail(connection, browserErrorCode(item.error)), 250);
+        }
+        return;
+      }
+      if (!item) { await fail(connection, 'browser_interrupted'); return; }
+      if (nativeDownloadAccepted(item)) {
+        connection.started = true;
+        await publish(connection, item.state === 'complete' ? 'complete' : 'started', item.state === 'complete' ? 'Download concluído no navegador.' : 'Download em andamento. Você pode fechar o Snagly.');
+        if (item.state === 'complete') close(connection);
+        return;
+      }
+    } catch { await fail(connection, 'browser_interrupted'); return; }
+    if (!connection.closed && !connection.failed) connection.poll = setTimeout(() => void confirm(connection), 1000);
+  };
+  const cancel = async (id: string) => {
+    const connection = active;
+    if (!connection || connection.request.id !== id || connection.closed || connection.failed) return;
+    connection.failed = true;
+    clearTimeout(connection.poll);
+    clearTimeout(connection.interrupt);
+    try { connection.port.postMessage({type: 'cancel', id}); } catch { /* disconnect also stops the helper */ }
+    if (connection.downloadId !== undefined) await browser.downloads.cancel(connection.downloadId).catch(() => {});
+    await publish(connection, 'cancelled', 'Download cancelado. Você pode escolher outro formato.');
+    close(connection);
   };
   return {
-    status(){return active&&!active.closed?{id:active.request.id,filename:'YouTube-'+active.request.videoId+(active.request.audio?'.mp3':'.mp4'),source:{tabId:active.request.sourceTab},phase:active.phase,text:active.text,downloadId:active.downloadId}:undefined;},
-    async start(request:LocalDownloadRequest){
-      if(!validLocalRequest(request))throw new Error('Pedido de download local inválido.');
-      if(active&&!active.closed)throw new Error('Aguarde o download local atual terminar.');
-      const filename='YouTube-'+request.videoId+(request.audio?'.mp3':'.mp4');
-      await writeDownload(()=>({id:request.id,filename,source:{tabId:request.sourceTab},phase:'preparing',text:'Conectando ao Snagly Local…',updated:Date.now()}));
-      const port=browser.runtime.connectNative('com.snagly.native');
-      const connection={request,port,downloadId:undefined as number|undefined,closed:false,failed:false,ready:false,phase:'preparing',text:'Conectando ao Snagly Local…'};active=connection;
-      port.onDisconnect.addListener(()=>{
-        void browser.runtime.lastError;
-        if(!connection.closed)void fail(connection,'O Snagly Local não está disponível. Instale o conector local e verifique yt-dlp e FFmpeg.');
-      });
-      port.onMessage.addListener(async message=>{
-        if(connection.closed||connection.failed)return;
-        if(message?.type==='hello'){if(message.available!==true)await fail(connection,'O conector está instalado, mas não encontrou yt-dlp e FFmpeg. Confira a instalação do Snagly Local.');return;}
-        if(message?.id!==request.id)return;
-        if(message.type==='error'){await fail(connection,typeof message.message==='string'?message.message.slice(0,300):'O aplicativo local interrompeu o processamento.');return;}
-        if(message.type==='complete')return; // Only the browser confirms completion.
-        if(message.type!=='ready'||connection.ready)return;connection.ready=true;
-        if(message.filename!==filename||!validLocalUrl(message.url,filename)){await fail(connection,'O aplicativo local retornou um endereço inválido.');return;}
-        try{
-          const id=await browser.downloads.download({url:message.url,filename,conflictAction:'uniquify'});connection.downloadId=id;
-          connection.phase='saving';
-          if(connection.failed||connection.closed){await browser.downloads.cancel(id).catch(()=>{});return;}
-          await writeDownload(record=>record?.id===request.id?{...record,phase:'saving',downloadId:id,text:'O navegador está recebendo o arquivo do Snagly Local…',updated:Date.now()}:record);
-          await publish(request.id,'progress','Download encaminhado ao navegador. O aplicativo local recebe e une as faixas enquanto baixa.',id);
-          const confirmation=await confirmNativeDownload(id,async id=>(await browser.downloads.search({id}))[0]);
-          if(connection.closed||connection.failed)return;
-          if(confirmation.confirmed){await publish(request.id,confirmation.terminal?'complete':'started',confirmation.terminal?'Download concluído no navegador.':'Download em andamento no navegador.',id);if(confirmation.terminal)close(connection);}
-          else await publish(request.id,'progress','O download foi criado no navegador. Aguardando os primeiros dados do aplicativo local…',id);
-        }catch{await fail(connection,'O navegador não conseguiu receber o arquivo do aplicativo local. Consulte os downloads do navegador.');}
-      });
-      port.postMessage({type:'start',id:request.id,video_id:request.videoId,height:request.height,fps:request.fps,audio:request.audio?{bitrate:request.audio.bitrate,sample_rate:request.audio.sampleRate}:undefined,origin:browser.runtime.getURL('/')});
-      return {ok:true};
+    status() {
+      return active && !active.closed ? {id: active.request.id, filename: 'YouTube-' + active.request.videoId + (active.request.audio ? '.mp3' : '.mp4'), source: {tabId: active.request.sourceTab}, phase: active.phase, text: active.text, code: active.code, downloadId: active.downloadId} : undefined;
     },
-    async cancel(id:string){
-      const connection=active;if(!connection||connection.request.id!==id)return;
-      connection.failed=true;connection.port.postMessage({type:'cancel',id});
-      if(connection.downloadId!==undefined)await browser.downloads.cancel(connection.downloadId).catch(()=>{});
-      await publish(id,'cancelled','Download cancelado.',connection.downloadId);close(connection);
+    async start(request: LocalDownloadRequest) {
+      if (!validLocalRequest(request)) return {ok: false, code: 'invalid_response'};
+      if (starting || active && !active.closed) return {ok: false, code: 'busy'};
+      starting = true;
+      let connection: Connection | undefined;
+      try {
+        const filename = 'YouTube-' + request.videoId + (request.audio ? '.mp3' : '.mp4');
+        await writeDownload(() => ({id: request.id, filename, source: {tabId: request.sourceTab}, phase: 'preparing', text: 'Conectando ao Snagly Local…', updated: Date.now()}));
+        const port = browser.runtime.connectNative('com.snagly.native');
+        connection = {request, port, closed: false, failed: false, ready: false, started: false, phase: 'preparing', text: 'Conectando ao Snagly Local…', lastProgress: 0};
+        const current = connection;
+        active = current;
+        port.onDisconnect.addListener(() => {
+          void browser.runtime.lastError;
+          if (!current.closed) void fail(current, current.ready ? 'connection_lost' : 'host_missing');
+        });
+        port.onMessage.addListener(async message => {
+          if (current.closed || current.failed) return;
+          if (message?.type === 'hello') {
+            if (message.available !== true) await fail(current, 'tools_missing');
+            return;
+          }
+          if (message?.id !== request.id) return;
+          if (message.type === 'error') { await fail(current, localError(message.code).code); return; }
+          if (message.type === 'progress') {
+            if (current.started && message.stage === 'receiving' && Number.isSafeInteger(message.bytes) && message.bytes > 0 && Date.now() - current.lastProgress >= 2000) {
+              current.lastProgress = Date.now();
+              const size = new Intl.NumberFormat('pt-BR', {maximumFractionDigits: 1}).format(message.bytes / 1024 / 1024);
+              await publish(current, 'progress', `Baixando no navegador · ${size} MiB recebidos. Você pode fechar o Snagly.`);
+            }
+            return;
+          }
+          if (message.type === 'complete') return; // Browser completion is authoritative.
+          if (message.type !== 'ready' || current.ready) return;
+          current.ready = true;
+          if (message.filename !== filename || !validLocalUrl(message.url, filename)) { await fail(current, 'invalid_response'); return; }
+          try {
+            const id = await browser.downloads.download({url: message.url, filename, conflictAction: 'uniquify'});
+            current.downloadId = id;
+            if (current.failed || current.closed) { await browser.downloads.cancel(id).catch(() => {}); return; }
+            current.phase = 'saving';
+            await writeDownload(record => record?.id === request.id ? {...record, phase: 'saving', downloadId: id, updated: Date.now()} : record);
+            await publish(current, 'progress', 'Consultando o vídeo no YouTube… O download já está nos downloads do navegador.');
+            void confirm(current);
+          } catch { await fail(current, 'browser_interrupted'); }
+        });
+        port.postMessage({type: 'start', id: request.id, video_id: request.videoId, height: request.height, fps: request.fps, audio: request.audio ? {bitrate: request.audio.bitrate, sample_rate: request.audio.sampleRate} : undefined, origin: browser.runtime.getURL('/')});
+        return {ok: true};
+      } catch {
+        if (connection) await fail(connection, 'host_missing');
+        return {ok: false, code: 'host_missing'};
+      } finally { starting = false; }
     },
-    async terminal(id:number,state:'complete'|'interrupted'){
-      const connection=active;if(!connection||connection.downloadId!==id||connection.closed)return;
-      if(state==='complete'){await publish(connection.request.id,'complete','Download concluído no navegador.',id);close(connection);}
-      else await fail(connection,'O navegador interrompeu o download local. Consulte seus downloads e tente novamente.');
+    cancel,
+    async terminal(id: number, state: 'complete' | 'interrupted', error?: string) {
+      const connection = active;
+      if (!connection || connection.downloadId !== id || connection.closed) return false;
+      if (connection.failed) return true;
+      if (state === 'complete') {
+        await publish(connection, 'complete', 'Download concluído no navegador.');
+        close(connection);
+      } else if (error === 'USER_CANCELED') await cancel(connection.request.id);
+      else {
+        clearTimeout(connection.interrupt);
+        clearTimeout(connection.poll);
+        connection.interrupt = setTimeout(() => void fail(connection, browserErrorCode(error)), 250);
+      }
+      return true;
     },
   };
 }

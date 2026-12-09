@@ -78,15 +78,15 @@ test('native companion truncation is interrupted by the browser and remains visi
   const harness=await setup();try{
     let popup=await harness.open('Fail_Stream');await popup.locator('#close-after-start').uncheck();await popup.locator('[data-local-youtube] select').first().selectOption('720');
     await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('interrupted');
-    await expect(popup.locator('.feedback')).toContainText(/interromp|concluir|receber/i);
+    await expect(popup.locator('.local-status')).toContainText(/interromp|concluir|receber/i);
     expect(popup.isClosed()).toBe(false);await popup.close();popup=await harness.open('Fail_Stream');
-    await expect(popup.locator('.feedback')).toContainText(/interromp|concluir|receber/i);
+    await expect(popup.locator('.local-status')).toContainText(/interromp|concluir|receber/i);
   }finally{await harness.close();}
 });
 test('native companion unavailable keeps the window open with installation instructions',async()=>{
   const harness=await setup(false);try{
     const popup=await harness.open();await popup.locator('[data-local-youtube] select').first().selectOption('720');
-    await expect(popup.locator('.feedback')).toContainText(/instale|não está disponível/i);expect(popup.isClosed()).toBe(false);
+    await expect(popup.locator('.local-status')).toContainText(/instale|não está disponível/i);expect(popup.isClosed()).toBe(false);
     expect(await harness.worker.evaluate(async()=> (await chrome.downloads.search({})).length)).toBe(0);
   }finally{await harness.close();}
 });
@@ -104,5 +104,42 @@ test('cancelling the browser download stops the yt-dlp child process',async()=>{
       return result.stdout.trim();
     }).toBe('False');
     await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('interrupted');
+  }finally{await harness.close();}
+});
+
+for(const [video,title,retry] of [
+  ['Restricted_',/restringiu o acesso/,false],
+  ['Network_Fai',/conexão com o vídeo foi interrompida/,true],
+  ['Format_Fail',/formato compatível/,true],
+]) test(`local errors explain ${video} without exposing raw diagnostics`,async()=>{
+  const harness=await setup();try{
+    const popup=await harness.open(video);await popup.locator('#close-after-start').uncheck();
+    await popup.getByLabel('Vídeo MP4').selectOption('720');
+    await expect(popup.locator('.local-status strong')).toContainText(title);
+    await expect(popup.locator('.local-help')).not.toHaveAttribute('open');
+    const again=popup.locator('.primary-action');
+    if(retry){
+      await expect(again).toBeVisible();await again.click();
+      await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({})).length)).toBe(2);
+      await expect(popup.locator('.local-status strong')).toContainText(title);
+    }else await expect(again).toBeHidden();
+    await expect(popup.locator('body')).not.toContainText('DO_NOT_EXPOSE');
+    await popup.close();const reopened=await harness.open(video);
+    await expect(reopened.locator('.local-status strong')).toContainText(title);
+    const record=await harness.worker.evaluate(async()=> (await chrome.storage.session.get('snaglyLastDownload')).snaglyLastDownload);
+    expect(JSON.stringify(record)).not.toMatch(/DO_NOT_EXPOSE|https:\/\/private/);
+  }finally{await harness.close();}
+});
+
+test('slow extraction still closes only after real browser bytes, beyond thirty seconds',async()=>{
+  test.setTimeout(45000);
+  const harness=await setup();try{
+    const popup=await harness.open('Delay_Start');await popup.getByLabel('Vídeo MP4').selectOption('720');
+    await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('in_progress');
+    expect(popup.isClosed()).toBe(false);
+    await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.bytesReceived),{timeout:38000,intervals:[1000]}).toBeGreaterThan(0);
+    await expect.poll(()=>popup.isClosed(),{timeout:3000}).toBe(true);
+    expect(await harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('in_progress');
+    await harness.worker.evaluate(async()=>{const [file]=await chrome.downloads.search({});await chrome.downloads.cancel(file.id);});
   }finally{await harness.close();}
 });

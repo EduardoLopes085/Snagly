@@ -241,8 +241,8 @@ async function scanYouTube(tabId: number, generation: number) {
   if(params.get('engine')!=='browser'){
     const {renderLocalYouTube}=await import('../../src/local-ui');
     if(generation!==scanGeneration)return;
-    streamDisposers.push(renderLocalYouTube(list,{videoId:selected.id,title:String(selected.response?.videoDetails?.title??'YouTube'),poster:'https://i.ytimg.com/vi/'+selected.id+'/hqdefault.jpg',sourceTab:tabId,closeAfterStart:()=>closeAfterStart.checked}));
-    status.textContent='Escolha a qualidade. O aplicativo local processa o vídeo enquanto o navegador recebe o arquivo. Não é preciso manter o vídeo reproduzindo.';
+    streamDisposers.push(renderLocalYouTube(list,{videoId:selected.id,title:String(selected.response?.videoDetails?.title??'Vídeo do YouTube'),poster:'https://i.ytimg.com/vi/'+selected.id+'/hqdefault.jpg',sourceTab:tabId,closeAfterStart:()=>closeAfterStart.checked}));
+    status.textContent='Baixe vídeo ou áudio do YouTube com o Snagly Local.';
     return;
   }
   const {youtubeFormats,lookupYouTube,mergeYouTubeResults} = await import('../../src/youtube');
