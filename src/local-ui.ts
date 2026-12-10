@@ -28,6 +28,11 @@ export function renderLocalYouTube(list: HTMLElement, options: {videoId: string;
   for (const rate of [128, 192, 320]) for (const sample of [44100, 48000]) audio.append(new Option(rate + ' kbps · ' + sample / 1000 + ' kHz', rate + '-' + sample));
   videoLabel.append(video); audioLabel.append(audio); formats.append(videoLabel, audioLabel);
   const hint = document.createElement('p'); hint.className = 'field-hint'; hint.id = 'local-quality-hint'; hint.textContent = 'Usamos a melhor qualidade disponível até a resolução escolhida. MP3 converte somente o áudio.';
+  const qualityHelp=hint.textContent;
+  const transportLabel=document.createElement('label');transportLabel.className='close-option';
+  const immediate=document.createElement('input');immediate.type='checkbox';immediate.id='immediate-download';
+  transportLabel.append(immediate,'Mostrar no navegador desde o início');
+  const transportHint=document.createElement('p');transportHint.className='field-hint';transportHint.textContent='O tamanho exato aparece no navegador após unir ou converter as faixas. No envio imediato, o total pode ser desconhecido.';
   const state = document.createElement('div'); state.className = 'local-status'; state.dataset.phase = 'idle'; state.setAttribute('role', 'status'); state.setAttribute('aria-live', 'polite'); state.setAttribute('aria-atomic', 'true');
   const stateTitle = document.createElement('strong'); stateTitle.textContent = 'Pronto para baixar';
   const feedback = document.createElement('p'); feedback.className = 'feedback'; feedback.textContent = 'O download aparece no navegador. Não é preciso reproduzir o vídeo.';
@@ -50,13 +55,14 @@ export function renderLocalYouTube(list: HTMLElement, options: {videoId: string;
   let busy = false;
   let phase = 'idle';
   let lastChoice: Choice | undefined;
-  const setBusy = (value: boolean) => {busy = value; video.disabled = value; audio.disabled = value; cancel.hidden = !value; formats.setAttribute('aria-busy', String(value));};
+  const setBusy = (value: boolean) => {busy = value; video.disabled = value; audio.disabled = value;immediate.disabled=value; cancel.hidden = !value; formats.setAttribute('aria-busy', String(value));};
   const show = (event: StreamEvent) => {
     if (disposed) return;
     if (event.phase !== 'progress') phase = event.phase;
     state.dataset.phase = phase;
     retry.hidden = true;
     feedback.textContent = event.text ?? '';
+    if(event.stage==='selected'&&event.text)hint.textContent=event.text;
     if (event.phase === 'error') {
       const error = localError(event.code);
       setBusy(false); stateTitle.textContent = error.title; feedback.textContent = error.hint;
@@ -67,7 +73,7 @@ export function renderLocalYouTube(list: HTMLElement, options: {videoId: string;
       setBusy(false); stateTitle.textContent = event.phase === 'complete' ? 'Download concluído' : 'Download cancelado';
       retry.hidden = !lastChoice; retry.textContent = 'Baixar novamente';
     } else {
-      setBusy(true); stateTitle.textContent = phase === 'started' ? 'Download em andamento' : 'Consultando o vídeo…';
+      setBusy(true); stateTitle.textContent = event.stage==='processing'?'Finalizando o arquivo…':event.stage==='downloading'?'Baixando as faixas…':event.stage==='selected'?'Qualidade identificada':event.stage==='saving'?'Salvando no navegador…':phase === 'started' ? 'Download em andamento' : 'Consultando o vídeo…';
     }
     if ((event.phase === 'started' || event.phase === 'complete') && options.closeAfterStart() && Number.isInteger(event.downloadId)) {
       const confirmedJob = jobId;
@@ -82,10 +88,10 @@ export function renderLocalYouTube(list: HTMLElement, options: {videoId: string;
   browser.runtime.onMessage.addListener(listener);
   const start = async (choice: Choice) => {
     if (busy || disposed) return;
-    lastChoice = choice; jobId = crypto.randomUUID(); phase = 'preparing'; help.open = false;
+    lastChoice = choice; jobId = crypto.randomUUID(); phase = 'preparing'; help.open = false;hint.textContent=qualityHelp;
     show({type: 'snagly-stream-event', jobId, phase: 'progress', text: 'Conectando ao Snagly Local…'});
     try {
-      const result = await browser.runtime.sendMessage({type: 'snagly-local-start', request: {id: jobId, videoId: options.videoId, height: choice.height, fps: 60, sourceTab: options.sourceTab, audio: choice.audio}});
+      const result = await browser.runtime.sendMessage({type: 'snagly-local-start', request: {id: jobId, videoId: options.videoId, height: choice.height, fps: 60,transport:immediate.checked?'stream':'file', sourceTab: options.sourceTab, audio: choice.audio}});
       if (!result?.ok) show({type: 'snagly-stream-event', jobId: jobId!, phase: 'error', code: localError(result?.code).code});
     } catch {show({type: 'snagly-stream-event', jobId: jobId!, phase: 'error', code: 'connection_lost'});}
   };
@@ -93,11 +99,11 @@ export function renderLocalYouTube(list: HTMLElement, options: {videoId: string;
   audio.addEventListener('change', () => {if (audio.value) {video.value = ''; const [bitrate, sampleRate] = audio.value.split('-').map(Number); void start({height: 360, audio: {bitrate: bitrate!, sampleRate: sampleRate!}});}});
   retry.addEventListener('click', () => {if (lastChoice) void start(lastChoice);});
   cancel.addEventListener('click', () => {if (jobId) void browser.runtime.sendMessage({type: 'snagly-local-cancel', id: jobId}).catch(() => {feedback.textContent = 'Cancele o arquivo nos downloads do navegador.';});});
-  panel.append(title, note, formats, hint, state, actions, help); item.append(preview, panel); list.append(item);
+  panel.append(title, note, formats, hint,transportLabel,transportHint, state, actions, help); item.append(preview, panel); list.append(item);
   void browser.runtime.sendMessage({type: 'snagly-stream-status'}).then(record => {
     if (disposed || jobId || record?.source?.tabId !== options.sourceTab || !String(record.filename).startsWith('YouTube-' + options.videoId + '.')) return;
-    jobId = record.id; phase = record.phase;
-    show({type: 'snagly-stream-event', jobId: record.id, phase: ['preparing', 'saving'].includes(record.phase) ? 'progress' : record.phase, text: record.text, code: record.code, downloadId: record.downloadId});
+    jobId = record.id; phase = record.phase;immediate.checked=record.transport==='stream';
+    show({type: 'snagly-stream-event', jobId: record.id, phase: ['preparing', 'saving'].includes(record.phase) ? 'progress' : record.phase, text: record.text,stage:record.stage, code: record.code, downloadId: record.downloadId});
   }).catch(() => {});
   return () => {disposed = true; browser.runtime.onMessage.removeListener(listener); poster.removeAttribute('src');};
 }

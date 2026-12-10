@@ -6,11 +6,13 @@ import type {SabrRelay} from '../src/stream-types';
 import {confirmNativeDownload} from '../src/native-download';
 import {lastDownload,writeDownload} from '../src/download-session';
 import {createLocalDownloader} from '../src/local-download';
+import {observeNetworkMedia} from '../src/network-observer';
 
 const patterns = ['https://*.x.com/*','https://*.twitter.com/*','https://*.instagram.com/*','https://*.facebook.com/*','https://www.youtube.com/*','https://youtube.com/*','https://m.youtube.com/*'];
 
 export default defineBackground(() => {
   const local=createLocalDownloader();
+  const networkMedia=observeNetworkMedia();
   browser.runtime.onConnect.addListener(port=>{
     if(port.name!=='snagly-sabr-stream'||port.sender?.id!==browser.runtime.id||
       port.sender?.url!==browser.runtime.getURL('/stream.html'))return;
@@ -95,6 +97,7 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((message,sender)=>{
     if(sender.id!==browser.runtime.id)return;
     const fromPopup=sender.url?.split('?')[0]===browser.runtime.getURL('/popup.html');
+    if(fromPopup&&message?.type==='snagly-network-media')return networkMedia(message.request);
     if(fromPopup&&message?.type==='snagly-local-start')return local.start(message.request);
     if(fromPopup&&message?.type==='snagly-local-cancel'&&typeof message.id==='string')return local.cancel(message.id).then(()=>({ok:true}));
     if(fromPopup&&message?.type==='snagly-native-status'&&Number.isInteger(message.id))return browser.downloads.search({id:message.id}).then(items=>items[0]?{id:items[0].id,state:items[0].state,bytesReceived:items[0].bytesReceived,fileSize:items[0].fileSize}:null);

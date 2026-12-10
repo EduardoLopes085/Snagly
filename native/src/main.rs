@@ -1,4 +1,8 @@
+mod cache;
 mod diagnostics;
+mod file_download;
+mod file_http;
+mod planner;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -30,6 +34,7 @@ struct Request {
     fps: Option<u32>,
     audio: Option<Audio>,
     origin: Option<String>,
+    transport: Option<String>,
 }
 #[derive(Clone, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -47,8 +52,12 @@ struct Job {
     cancel: AtomicBool,
     finished: AtomicBool,
     children: Mutex<Vec<Child>>,
-    activity: Mutex<Instant>,
+    activity: Arc<Mutex<Instant>>,
     failure: Arc<Mutex<Option<&'static str>>>,
+    progress: Arc<Mutex<file_download::Progress>>,
+    processing: Arc<AtomicBool>,
+    prepared: AtomicBool,
+    cache: Mutex<Option<cache::Workspace>>,
 }
 
 fn send(output: &Shared, message: Value) {
@@ -117,6 +126,10 @@ fn validate(request: &Request) -> bool {
             [128, 192, 320].contains(&a.bitrate) && [44100, 48000].contains(&a.sample_rate)
         })
         && request.origin.as_ref().is_none_or(|o| valid_origin(o))
+        && request
+            .transport
+            .as_deref()
+            .is_none_or(|t| matches!(t, "stream" | "file"))
 }
 fn tool(name: &str) -> Option<PathBuf> {
     let filename = if cfg!(windows) {
@@ -177,8 +190,15 @@ fn cancel(job: &Job) {
     }
 }
 fn spawn(
+    cmd: Command,
+    job: &Job,
+) -> Result<(u32, std::process::ChildStdout, thread::JoinHandle<()>), String> {
+    spawn_progress(cmd, job, None)
+}
+fn spawn_progress(
     mut cmd: Command,
     job: &Job,
+    progress_output: Option<Shared>,
 ) -> Result<(u32, std::process::ChildStdout, thread::JoinHandle<()>), String> {
     if job.cancel.load(Ordering::SeqCst) {
         return Err("Download cancelado.".into());
@@ -189,9 +209,14 @@ fn spawn(
     let output = child.stdout.take().ok_or("Falha no fluxo local.")?;
     let mut stderr = child.stderr.take().ok_or("Falha no fluxo local.")?;
     let failure = job.failure.clone();
+    let activity = job.activity.clone();
+    let progress = job.progress.clone();
+    let processing = job.processing.clone();
+    let id = job.id.clone();
     let diagnostics = thread::spawn(move || {
         let mut parser = diagnostics::Diagnostics::default();
         let mut chunk = [0u8; 4096];
+        let mut line = Vec::new();
         while let Ok(count) = stderr.read(&mut chunk) {
             if count == 0 {
                 break;
@@ -199,6 +224,23 @@ fn spawn(
             if let Some(code) = parser.feed(&chunk[..count]) {
                 if let Ok(mut value) = failure.lock() {
                     *value = Some(code);
+                }
+            }
+            if let Some(output) = &progress_output {
+                for &byte in &chunk[..count] {
+                    if byte == b'\n' || byte == b'\r' {
+                        file_download::observe_parts(
+                            &line,
+                            &id,
+                            &activity,
+                            &progress,
+                            &processing,
+                            output,
+                        );
+                        line.clear();
+                    } else if line.len() < 16384 {
+                        line.push(byte);
+                    }
                 }
             }
         }
@@ -409,8 +451,62 @@ fn serve(
     );
     let endpoint = format!("/{token}/{filename}");
     let host = listener.local_addr().unwrap().to_string();
+    let prepared = if request.transport.as_deref() != Some("stream") {
+        match file_download::prepare(&request, &job, &tools, &output, &token) {
+            Ok(file_download::Prepared::Direct(url)) => {
+                job.prepared.store(true, Ordering::SeqCst);
+                send(
+                    &output,
+                    json!({"type":"ready","id":job.id,"url":url,"filename":filename,"transport":"direct"}),
+                );
+                while !job.cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                job.finished.store(true, Ordering::SeqCst);
+                return;
+            }
+            Ok(file_download::Prepared::File(path)) => {
+                send(
+                    &output,
+                    json!({"type":"ready","id":job.id,"url":format!("http://{host}{endpoint}"),"filename":filename,"transport":"file"}),
+                );
+                Some(path)
+            }
+            Err(error) => {
+                let code =
+                    job.failure
+                        .lock()
+                        .ok()
+                        .and_then(|v| *v)
+                        .unwrap_or(match error.as_str() {
+                            "limit" => "limit",
+                            "unsupported" => "unsupported",
+                            "restricted" => "restricted",
+                            "format_unavailable" => "format_unavailable",
+                            "file_access" => "file_access",
+                            _ => "processing",
+                        });
+                send(&output, json!({"type":"error","id":job.id,"code":code}));
+                cancel(&job);
+                job.cache.lock().ok().and_then(|mut cache| cache.take());
+                job.finished.store(true, Ordering::SeqCst);
+                return;
+            }
+        }
+    } else {
+        None
+    };
     let started = Instant::now();
-    while !job.cancel.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(120) {
+    while !job.cancel.load(Ordering::SeqCst)
+        && if prepared.is_some() {
+            job.activity
+                .lock()
+                .map(|last| last.elapsed() < Duration::from_secs(900))
+                .unwrap_or(false)
+        } else {
+            started.elapsed() < Duration::from_secs(120)
+        }
+    {
         match listener.accept() {
             Ok((mut socket, address)) => {
                 if !address.ip().is_loopback() {
@@ -425,10 +521,14 @@ fn serve(
                     .filter_map(|line| line.split_once(':'))
                     .map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string()))
                     .collect();
-                let valid = first == format!("GET {endpoint} HTTP/1.1")
+                let valid = (first == format!("GET {endpoint} HTTP/1.1")
+                    || prepared.is_some() && first == format!("HEAD {endpoint} HTTP/1.1"))
                     && values.iter().any(|(k, v)| k == "host" && v == &host)
+                    && ["host", "range", "origin", "if-range"]
+                        .iter()
+                        .all(|key| values.iter().filter(|(k, _)| k == key).count() <= 1)
                     && !values.iter().any(|(k, v)| {
-                        k == "range"
+                        k == "range" && prepared.is_none()
                             || k == "origin"
                                 && request
                                     .origin
@@ -441,12 +541,21 @@ fn serve(
                     );
                     continue;
                 }
+                if let Some(path) = &prepared {
+                    if let Ok(mut activity) = job.activity.lock() {
+                        *activity = Instant::now();
+                    }
+                    // A broken connection can be followed by a Range request;
+                    // retain the stable file until browser completion/disconnect.
+                    let _ = file_http::respond(&mut socket, path, &filename, &headers, &job);
+                    continue;
+                }
                 let mime = if request.audio.is_some() {
                     "audio/mpeg"
                 } else {
                     "video/mp4"
                 };
-                let headers = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Disposition: attachment; filename=\"{filename}\"\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
+                let headers = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Disposition: attachment; filename=\"{filename}\"\r\nTransfer-Encoding: chunked\r\nAccept-Ranges: none\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
                 let result = socket
                     .write_all(headers.as_bytes())
                     .map_err(|_| "O navegador encerrou o download.".to_owned())
@@ -478,12 +587,16 @@ fn serve(
             Err(_) => break,
         }
     }
+    let was_cancelled = job.cancel.load(Ordering::SeqCst);
     cancel(&job);
+    job.cache.lock().ok().and_then(|mut cache| cache.take());
     job.finished.store(true, Ordering::SeqCst);
-    send(
-        &output,
-        json!({"type":"error","id":job.id,"code":"timeout"}),
-    );
+    if !was_cancelled {
+        send(
+            &output,
+            json!({"type":"error","id":job.id,"code":"timeout"}),
+        );
+    }
 }
 fn start(request: Request, output: Shared) -> Result<Arc<Job>, String> {
     if !validate(&request) {
@@ -504,8 +617,12 @@ fn start(request: Request, output: Shared) -> Result<Arc<Job>, String> {
         cancel: AtomicBool::new(false),
         finished: AtomicBool::new(false),
         children: Mutex::new(vec![]),
-        activity: Mutex::new(Instant::now()),
+        activity: Arc::new(Mutex::new(Instant::now())),
         failure: Arc::new(Mutex::new(None)),
+        progress: Arc::new(Mutex::new(file_download::Progress::default())),
+        processing: Arc::new(AtomicBool::new(false)),
+        prepared: AtomicBool::new(false),
+        cache: Mutex::new(None),
     });
     let filename = format!(
         "YouTube-{}.{}",
@@ -520,22 +637,62 @@ fn start(request: Request, output: Shared) -> Result<Arc<Job>, String> {
         "http://127.0.0.1:{}/{token}/{filename}",
         listener.local_addr().unwrap().port()
     );
-    send(
-        &output,
-        json!({"type":"ready","id":id,"url":url,"filename":filename}),
-    );
+    if request.transport.as_deref() == Some("stream") {
+        send(
+            &output,
+            json!({"type":"ready","id":id,"url":url,"filename":filename}),
+        );
+    }
     let active = job.clone();
     let monitor = job.clone();
     thread::spawn(move || serve(listener, token, request, active, output, tools));
     thread::spawn(move || {
         let began = Instant::now();
+        let mut previous_disk_usage = 0;
         while !monitor.finished.load(Ordering::SeqCst) && !monitor.cancel.load(Ordering::SeqCst) {
             thread::sleep(Duration::from_secs(1));
+            let disk_usage = monitor
+                .cache
+                .lock()
+                .ok()
+                .and_then(|c| c.as_ref().map(|c| c.path.clone()))
+                .and_then(|p| std::fs::read_dir(p).ok())
+                .map(|files| {
+                    files
+                        .take(64)
+                        .flatten()
+                        .filter_map(|f| f.metadata().ok())
+                        .map(|m| m.len())
+                        .fold(0u64, u64::saturating_add)
+                })
+                .unwrap_or(0);
+            if disk_usage != previous_disk_usage {
+                previous_disk_usage = disk_usage;
+                if let Ok(mut activity) = monitor.activity.lock() {
+                    *activity = Instant::now();
+                }
+            }
+            if disk_usage > MAX_OUTPUT * 2 + 16 * 1024 * 1024 {
+                if let Ok(mut reason) = monitor.failure.lock() {
+                    *reason = Some("limit");
+                }
+                cancel(&monitor);
+                break;
+            }
             if began.elapsed() > Duration::from_secs(7200)
                 || monitor
                     .activity
                     .lock()
-                    .map(|t| t.elapsed() > Duration::from_secs(90))
+                    .map(|t| {
+                        t.elapsed()
+                            > Duration::from_secs(if monitor.prepared.load(Ordering::SeqCst) {
+                                900
+                            } else if monitor.processing.load(Ordering::SeqCst) {
+                                600
+                            } else {
+                                90
+                            })
+                    })
                     .unwrap_or(true)
             {
                 if let Ok(mut reason) = monitor.failure.lock() {
@@ -549,12 +706,13 @@ fn start(request: Request, output: Shared) -> Result<Arc<Job>, String> {
     Ok(job)
 }
 fn main() {
+    cache::recover();
     let output = Arc::new(Mutex::new(io::stdout()));
     let mut input = io::stdin();
     let mut active: Option<Arc<Job>> = None;
     send(
         &output,
-        json!({"type":"hello","version":"0.1.0","available":tools().is_some()}),
+        json!({"type":"hello","version":"0.1.0","available":tools().is_some(),"transports":["file","stream","direct"]}),
     );
     while let Ok(Some(request)) = read_message(&mut input) {
         if request.kind == "cancel" {
@@ -582,6 +740,15 @@ fn main() {
     }
     if let Some(job) = active {
         cancel(&job);
+        // Allow the bounded HTTP read/write timeouts to unwind before exiting;
+        // worker cleanup must finish before its last Arc is discarded.
+        for _ in 0..700 {
+            if job.finished.load(Ordering::SeqCst) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        job.cache.lock().ok().and_then(|mut cache| cache.take());
     }
 }
 

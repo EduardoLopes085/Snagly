@@ -2,7 +2,7 @@
 
 **Gostou do vídeo? Leve com você.**
 
-Baixe vídeos e extraia áudio do X/Twitter, Instagram e Facebook direto no navegador. No YouTube, o **Snagly Local** processa as faixas enquanto o gerenciador do navegador recebe o arquivo. Escolha a resolução ou a qualidade do MP3 e acompanhe pelos downloads do navegador.
+Baixe vídeos e extraia áudio do X/Twitter, Instagram e Facebook direto no navegador. No YouTube, o **Snagly Local** acompanha a transferência e o processamento das faixas e entrega o arquivo pronto ao navegador. Escolha a resolução ou a qualidade do MP3; o envio imediato ao navegador também está disponível.
 
 <p align="center">
   <img src="https://img.shields.io/badge/extens%C3%A3o-Manifest_V3-6366f1" alt="Extensão Manifest V3">
@@ -44,17 +44,19 @@ No MP3, mantenha a janela aberta durante a conversão. Ela fecha automaticamente
 | **X / Twitter** | Versões MP4 vinculadas ao tuíte escolhido, com resoluções agrupadas e identificação da publicação para evitar misturar vídeos das respostas. |
 | **Instagram** | Vídeos de publicações, Reels e carrosséis, incluindo players carregados no feed, Explorar e publicações abertas pela DM. |
 | **Facebook** | Fontes progressivas de vídeos, Reels e links Watch, com versões SD e HD quando disponíveis. |
-| **YouTube — Snagly Local** | Aplicativo auxiliar em Rust com yt-dlp e FFmpeg: até **4K e 60 fps**, quando disponíveis. O navegador recebe o arquivo enquanto as faixas são processadas. MP4 sem recodificar vídeo e conversão para MP3. Requer instalação do conector e ferramentas atualizadas. |
+| **YouTube — Snagly Local** | Aplicativo auxiliar em Rust com yt-dlp e FFmpeg: até **4K e 60 fps**, quando disponíveis. Progresso das faixas e do processamento; arquivo pronto com tamanho real e suporte a retomada durante a sessão. MP4 sem recodificar vídeo e conversão para MP3. Envio imediato opcional, com total possivelmente desconhecido. |
 
 A cobertura depende das fontes que cada publicação disponibiliza. No Instagram, abra a publicação compartilhada pela DM para carregar o player quando o cartão da mensagem ainda não expuser os dados do vídeo.
 
-No YouTube, o modo padrão usa o **Snagly Local**, um conector instalado uma vez no computador. A extensão envia somente o ID do vídeo e as opções escolhidas. O yt-dlp administra a seleção dos formatos e o download, usando FFmpeg para gerar o fluxo entregue ao navegador, sem esperar o vídeo inteiro ficar pronto na extensão. Não há servidor externo do Snagly, exportação de cookies nem exigência de manter o player reproduzindo. [Instalação do conector](native/README.md) · [Escopo e validação do YouTube](docs/youtube.md).
+No YouTube, o modo padrão usa o **Snagly Local**, um conector instalado uma vez no computador. A extensão envia somente o ID do vídeo e as opções escolhidas. Fontes completas compatíveis podem ir diretamente ao navegador. Para faixas separadas, o yt-dlp baixa em disco e o FFmpeg une ou converte antes de entregar o arquivo pronto ao navegador. Os temporários são limpos ao encerrar o trabalho. Não há servidor externo do Snagly, exportação de cookies nem exigência de manter o player reproduzindo. [Instalação do conector](native/README.md) · [Escopo e validação do YouTube](docs/youtube.md).
 
 O motor de streaming no navegador continua disponível para outras redes e para diagnóstico do YouTube. Nesse motor, SABR e HLS compatíveis são montados em segundo plano antes da entrega ao gerenciador nativo. [Formatos, limites e limpeza](docs/streaming.md).
 
 O clique com o botão direito identifica o player escolhido no feed, na publicação ou na conversa. Quando há vários vídeos elegíveis, o Snagly pede que você clique diretamente no desejado. A busca prioriza o player e sua fonte direta, consultando os metadados da publicação quando faltam resultados locais. Os endereços são validados antes de oferecer o download. A identificação em DM depende das fontes progressivas que o player ou a publicação compartilhada disponibilizam.
 
 Quando a primeira leitura do Instagram falha, o Snagly pode consultar imediatamente os metadados da publicação no próprio site. No X e no Facebook, os botões de consulta pública oferecem uma alternativa quando o player carregado não fornece um arquivo compatível.
+
+A detecção complementar por rede pode ser ativada por site. Ela mantém um cache limitado de metadados e exige correspondência com o player escolhido, sem capturar cookies ou mensagens. [Funcionamento e limites](docs/network-detection.md).
 
 ## 📦 Instalação
 

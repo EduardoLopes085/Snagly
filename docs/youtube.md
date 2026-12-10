@@ -3,11 +3,15 @@
 ## Modo padrão: Snagly Local
 
 O YouTube usa agora um aplicativo auxiliar em Rust, conectado por Native Messaging.
-yt-dlp seleciona os formatos, administra o download e chama FFmpeg para produzir
-um fluxo MP4 ou MP3 entregue ao navegador por
-um endpoint temporário em loopback. O download é criado assim que esse endpoint
-está pronto, antes da extração e do processamento terminarem. O gerenciador recebe
-bytes enquanto FFmpeg processa, sem preparar o vídeo completo no OPFS da extensão.
+O modo padrão distingue fontes completas de faixas separadas. Uma fonte completa
+compatível pode ir diretamente ao navegador, sem reduzir resolução/fps para
+conseguir esse atalho. Para faixas separadas, yt-dlp transfere e FFmpeg une ou
+converte os arquivos no disco. O Snagly mostra essas etapas antes de entregar
+o arquivo pronto ao navegador, com tamanho real e suporte a intervalos HTTP.
+
+A opção **Mostrar no navegador desde o início** mantém o fluxo incremental
+anterior: o item aparece antes, mas o tamanho total pode continuar desconhecido.
+Esse modo não oferece retomada por Range. Nenhum modo usa o OPFS da extensão.
 
 O conector deve ser instalado uma vez. Consulte [instalação e limites](../native/README.md).
 Sem o aplicativo, a janela exibe instruções e permanece aberta. O fechamento
@@ -24,10 +28,16 @@ MP4 e MP3 no Short `_QJ1IqawagA`. Os primeiros bytes chegaram em aproximadamente
 3,5 segundos nessa execução; esse valor não é um benchmark nem garantia para
 outros vídeos. O instalador não atualiza ferramentas silenciosamente.
 
-O conector não interpreta mais JSON de formatos nem monta comandos por fonte:
-passa apenas a URL canônica e opções fixas ao yt-dlp. O próprio yt-dlp chama
-FFmpeg e produz a saída binária, sem esperar pelo arquivo completo. O endpoint
-local só confirma o fim do arquivo depois de uma saída bem-sucedida do yt-dlp.
+No modo padrão, os metadados são limitados, validados e reaproveitados pelo
+yt-dlp por stdin. Não são gravados em arquivos de diagnóstico. O downloader usa
+até três fragmentos concorrentes quando o protocolo suporta essa função.
+O envio imediato continua usando a saída binária de FFmpeg.
+
+Arquivos prontos suportam HEAD, GET, ETag e um intervalo de bytes por pedido,
+incluindo sufixos. A pasta temporária é removida ao concluir, cancelar ou falhar.
+Retomadas são limitadas à sessão ativa e a 15 minutos sem atividade. Após uma
+falha abrupta, pastas antigas sem lease ativo podem ser removidas na próxima
+inicialização. O custo de disco e os limites estão no guia do conector.
 
 ### Acompanhamento e recuperação
 
@@ -38,18 +48,27 @@ o conector envia contagens de bytes limitadas a uma atualização por segundo;
 a interface não inventa percentual ou tempo restante sem conhecer o tamanho.
 
 Falhas do yt-dlp são classificadas localmente usando linhas limitadas a 4 KiB.
-Apenas códigos conhecidos chegam à extensão: os diagnósticos brutos, URLs
-assinadas e caminhos locais não são armazenados nem mostrados. Problemas de
+Somente categorias e métricas de progresso chegam à interface. URLs assinadas
+são usadas transitoriamente para o download, inclusive no encaminhamento direto.
+Diagnósticos brutos, URLs assinadas e caminhos locais não são gravados nos
+resumos da sessão nem exibidos como mensagens de erro. O navegador administra
+seu próprio histórico de downloads. Problemas de
 acesso, conexão, formato, certificado, instalação e disco têm orientações
 distintas. As instruções de instalação abrem automaticamente apenas quando
 há problema de instalação. Uma nova tentativa reinicia o download do início.
 
-No Windows, conexões aceitas são explicitamente configuradas para esperar
+No envio imediato, conexões aceitas no Windows são configuradas para esperar
 pelo navegador, respeitando o timeout de escrita. O relay agrupa cabeçalho e
 conteúdo de cada bloco em um buffer fixo de aproximadamente 64 KiB. Isso
 evita falhas por escrita não bloqueante sem acumular o vídeo em RAM. O custo
 total de CPU e RAM também depende do yt-dlp, FFmpeg e formato escolhido;
 essas mudanças não constituem um benchmark de consumo ou velocidade.
+
+Na validação do novo modo foram concluídos MP4 e MP3 reais do Short
+`_QJ1IqawagA`. Uma amostra de `Jg6ttqpg51M` selecionou 2160p/60 fps, transferiu
+aproximadamente 18 MB e foi cancelada intencionalmente. A pasta temporária foi
+removida. Esse teste limitado não valida a conclusão integral de um vídeo longo
+em 4K/60 nem constitui comparação de CPU, RAM ou velocidade entre motores.
 
 ## Motor anterior no navegador
 

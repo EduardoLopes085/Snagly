@@ -45,6 +45,10 @@ fn classify(bytes: &[u8]) -> Option<&'static str> {
         || line.contains("not available in your country")
     {
         Some("unavailable")
+    } else if line.contains("no space left") || line.contains("not enough space") {
+        Some("disk_full")
+    } else if line.contains("larger than max-filesize") {
+        Some("limit")
     } else if line.contains("requested format is not available")
         || line.contains("no video formats found")
     {

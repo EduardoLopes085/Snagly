@@ -1,6 +1,6 @@
 export type DownloadRecord={
   id:string;filename:string;source?:{tabId:number};phase:'preparing'|'saving'|'started'|'complete'|'error'|'cancelled';
-  text:string;updated:number;downloadId?:number;code?:string;detail?:string;
+  text:string;updated:number;downloadId?:number;code?:string;detail?:string;stage?:string;transport?:'file'|'stream';
 };
 export function validDownloadRecord(value:unknown):value is DownloadRecord {
   if(!value||typeof value!=='object')return false;const r=value as DownloadRecord;

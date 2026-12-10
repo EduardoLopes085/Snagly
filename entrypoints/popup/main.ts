@@ -12,6 +12,14 @@ import {streamUrl,type StreamSpec} from '../../src/stream-types';
 const list = document.querySelector<HTMLUListElement>('#media')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
 const refresh = document.querySelector<HTMLButtonElement>('#refresh')!;
+const networkDetection = document.querySelector<HTMLButtonElement>('#network-detection')!;
+let networkOrigins:string[]=[];
+networkDetection.addEventListener('click',()=>{
+  if(!networkOrigins.length)return;
+  void browser.permissions.request({origins:networkOrigins}).then(allowed=>{
+    if(allowed){networkDetection.hidden=true;status.textContent='Detecção de rede ativada neste site. Novas requisições do player poderão ser identificadas ao buscar novamente.';}
+  }).catch(()=>{status.textContent='Não foi possível autorizar a detecção de rede. Confira as permissões da extensão.';});
+});
 const publicPlayer = document.querySelector<HTMLButtonElement>('#public-player')!;
 const closeAfterStart = document.querySelector<HTMLInputElement>('#close-after-start')!;
 const diagnostics = document.querySelector<HTMLDetailsElement>('#diagnostics')!;
@@ -40,6 +48,7 @@ async function scan(
   clearTimeout(retryTimer);
   retryTimer = undefined;
   diagnostics.hidden = true;
+  networkDetection.hidden=true;
   releasePreviews();
   list.replaceChildren();
   publicPlayer.hidden = true;
@@ -89,6 +98,8 @@ async function scan(
     let snapshotStatus = snapshot?.status ?? 'not-requested';
     let mountedStatus = 'not-requested';
     if (post && !result.protectedMedia) {
+      networkOrigins=['https://'+new URL(pageUrl).hostname+'/*',...(post.site==='X'?['https://video.twimg.com/*']:post.site==='Instagram'?['https://*.cdninstagram.com/*','https://*.fbcdn.net/*']:['https://*.fbcdn.net/*'])];
+      networkDetection.hidden=await browser.permissions.contains({origins:networkOrigins});
       // Prefer the selected player before parsing potentially large page JSON.
       const playerTask = !result.selectionToken ? Promise.resolve([]) : post.site === 'X'
         ? browser.scripting.executeScript({
@@ -107,6 +118,15 @@ async function scan(
       const direct = post.site === 'X' ? validatedXVariants(result.urls)
         : validatedInstagramVariants(result.urls.map(url => ({url})),post.site);
       social = mounted.length ? mounted : direct;
+      if(result.selectionToken){
+        const observed=await browser.runtime.sendMessage({type:'snagly-network-media',request:{tabId:tab.id,pageUrl,token:result.selectionToken}}).catch(()=>[]);
+        if(Array.isArray(observed)){
+          const progressive=observed.filter(item=>item.kind==='mp4').map(item=>({url:item.url,quality:''}));
+          const valid=post.site==='X'?validatedXVariants(progressive):validatedInstagramVariants(progressive,post.site);
+          if(!social.length)social=valid;
+          for(const item of observed)if(item.kind==='hls'){const url=streamUrl(item.url,post.site);if(url)hls.add(url);}
+        }
+      }
       selectedPlayerSources = mounted.length > 0 || direct.length > 0;
       if (!social.length && post.id !== 'video') {
         const [metadata] = await browser.scripting.executeScript({
