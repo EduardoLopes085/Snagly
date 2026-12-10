@@ -3,6 +3,7 @@ import {youtubeSabrPlayback} from './youtube-target';
 import {streamUrl,type StreamSpec,type StreamEvent} from './stream-types';
 import {STREAM_HEIGHTS,sabrVideoChoices} from './stream-quality';
 import {nativeDownloadAccepted} from './native-download';
+import {createProgressView,decorateFormatLabels} from './ui-components';
 
 let busy=false;
 export function renderStreamCard(list:HTMLElement,spec:Omit<StreamSpec,'maxHeight'>,options:{title:string;poster?:string;sourceTab:number;pageUrl:string;closeAfterStart:()=>boolean}) {
@@ -24,12 +25,14 @@ export function renderStreamCard(list:HTMLElement,spec:Omit<StreamSpec,'maxHeigh
   for(const rate of[128,192,320])for(const sample of[44100,48000])audio.append(new Option(rate+' kbps · '+sample/1000+' kHz',rate+'-'+sample));
   const feedback=document.createElement('p');feedback.className='feedback';feedback.setAttribute('role','status');
   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancelar';cancel.hidden=true;
+  const progressView=createProgressView();decorateFormatLabels(videoLabel,audioLabel);
   let job:{id:string;handedOff:boolean;cancelled:boolean;accepted:boolean}|undefined;
   let disposed=false;
   const reset=()=>{busy=false;video.disabled=choices?.length===0;audio.disabled=false;video.value='';audio.value='';cancel.hidden=true;};
   const onMessage=(message:StreamEvent,sender:{id?:string})=>{
     if(sender.id!==browser.runtime.id||message?.type!=='snagly-stream-event'||message.jobId!==job?.id||job.cancelled)return;
     feedback.textContent=message.text??'';
+    progressView.update(message.stage??(message.phase==='started'?'saving':'processing'),message.phase,message.metrics);
     if(message.phase==='error'){
       const details=document.querySelector<HTMLDetailsElement>('#diagnostics');const text=document.querySelector('#diagnostic-text');
       if(details&&text){details.hidden=false;text.textContent=JSON.stringify({version:browser.runtime.getManifest().version,site:spec.scope,stream:spec.kind,stage:'download',code:message.code??'unknown',detail:message.detail??'unknown'},null,2);}
@@ -88,7 +91,7 @@ export function renderStreamCard(list:HTMLElement,spec:Omit<StreamSpec,'maxHeigh
     feedback.textContent='Download cancelado.';reset();
   };
   cancel.addEventListener('click',cancelJob);
-  videoLabel.append(video);audioLabel.append(audio);panel.append(title,note,videoLabel,audioLabel,feedback,cancel);item.append(preview,panel);list.append(item);
+  videoLabel.append(video);audioLabel.append(audio);const formats=document.createElement('div');formats.className='format-options';formats.append(videoLabel,audioLabel);panel.append(title,note,formats,feedback,progressView.root,cancel);item.append(preview,panel);list.append(item);
   void browser.runtime.sendMessage({type:'snagly-stream-status'}).then(active=>{
     if(disposed||job||!active?.id)return;
     if(active.source?.tabId!==options.sourceTab||active.source?.pageUrl&&active.source.pageUrl!==options.pageUrl||String(active.filename).replace(/\.[^.]+$/,'')!==spec.filename.replace(/\.[^.]+$/,'')){

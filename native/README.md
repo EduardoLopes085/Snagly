@@ -23,7 +23,7 @@ O pacote de distribuição inclui o executável, instalador e avisos de licença
 
 ## Instalar no Windows
 
-Recarregue o novo build da extensão. Na janela do Snagly, expanda **Instalar o
+Recarregue o novo build da extensão. Na janela do Snagly, expanda **Configurar
 Snagly Local** e copie o ID. Na raiz do projeto, execute no PowerShell:
 
 ```powershell

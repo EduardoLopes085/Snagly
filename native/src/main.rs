@@ -203,9 +203,7 @@ fn spawn_progress(
     if job.cancel.load(Ordering::SeqCst) {
         return Err("Download cancelado.".into());
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| "Não foi possível iniciar as ferramentas locais.".to_owned())?;
+    let mut child = cmd.spawn().map_err(|_| "tools_missing".to_owned())?;
     let output = child.stdout.take().ok_or("Falha no fluxo local.")?;
     let mut stderr = child.stderr.take().ok_or("Falha no fluxo local.")?;
     let failure = job.failure.clone();
@@ -432,6 +430,36 @@ fn read_http(socket: &mut TcpStream) -> io::Result<String> {
     }
     Err(io::ErrorKind::InvalidData.into())
 }
+fn preparation_error(error: &str, diagnostic: Option<&'static str>) -> &'static str {
+    // Validation and resource limits override warnings from earlier retries.
+    match error {
+        "limit" => "limit",
+        "unsupported" => "unsupported",
+        "restricted" => "restricted",
+        "format_unavailable" => "format_unavailable",
+        "file_access" => "file_access",
+        "invalid_response" => "invalid_response",
+        "tools_missing" => "tools_missing",
+        _ => diagnostic.unwrap_or("processing"),
+    }
+}
+#[test]
+fn validation_errors_are_not_hidden_by_retried_network_failures() {
+    for code in [
+        "limit",
+        "restricted",
+        "invalid_response",
+        "file_access",
+        "tools_missing",
+    ] {
+        assert_eq!(preparation_error(code, Some("network")), code);
+    }
+    assert_eq!(
+        preparation_error("child failed", Some("disk_full")),
+        "disk_full"
+    );
+    assert_eq!(preparation_error("child failed", None), "processing");
+}
 fn serve(
     listener: TcpListener,
     token: String,
@@ -468,24 +496,12 @@ fn serve(
             Ok(file_download::Prepared::File(path)) => {
                 send(
                     &output,
-                    json!({"type":"ready","id":job.id,"url":format!("http://{host}{endpoint}"),"filename":filename,"transport":"file"}),
+                    json!({"type":"ready","id":job.id,"url":format!("http://{host}{endpoint}"),"filename":filename,"transport":"file","size":std::fs::metadata(&path).ok().map(|m|m.len())}),
                 );
                 Some(path)
             }
             Err(error) => {
-                let code =
-                    job.failure
-                        .lock()
-                        .ok()
-                        .and_then(|v| *v)
-                        .unwrap_or(match error.as_str() {
-                            "limit" => "limit",
-                            "unsupported" => "unsupported",
-                            "restricted" => "restricted",
-                            "format_unavailable" => "format_unavailable",
-                            "file_access" => "file_access",
-                            _ => "processing",
-                        });
+                let code = preparation_error(&error, job.failure.lock().ok().and_then(|v| *v));
                 send(&output, json!({"type":"error","id":job.id,"code":code}));
                 cancel(&job);
                 job.cache.lock().ok().and_then(|mut cache| cache.take());

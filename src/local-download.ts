@@ -5,11 +5,12 @@ import {browserErrorCode, localError, type LocalErrorCode} from './local-errors'
 import type {StreamEvent} from './stream-types';
 import {validLocalRequest, validLocalUrl, validDirectYouTubeUrl, type LocalDownloadRequest} from './local-types';
 import {describeLocalProgress} from './local-progress';
+import {downloadMetrics,type DownloadMetrics} from './download-metrics';
 
 type Connection = {
   request: LocalDownloadRequest; port: ReturnType<typeof browser.runtime.connectNative>;
   downloadId?: number; closed: boolean; failed: boolean; ready: boolean; started: boolean; connected:boolean;
-  phase: string; text: string; code?: LocalErrorCode; stage?:string;
+  phase: string; text: string; code?: LocalErrorCode; stage?:string;metrics?:DownloadMetrics;
   poll?: ReturnType<typeof setTimeout>; interrupt?: ReturnType<typeof setTimeout>;
   lastProgress: number;
 };
@@ -24,8 +25,8 @@ export function createLocalDownloader() {
     if (phase !== 'progress') connection.phase = phase;
     const {id} = connection.request;
     const downloadId = connection.downloadId;
-    await writeDownload(record => record?.id === id ? {...record, phase: phase === 'progress' ? record.phase : phase, text, code, stage:connection.stage, updated: Date.now(), downloadId: downloadId ?? record.downloadId} : record);
-    void browser.runtime.sendMessage({type: 'snagly-stream-event', jobId: id, phase, text, code, downloadId,stage:connection.stage}).catch(() => {});
+    await writeDownload(record => record?.id === id ? {...record, phase: phase === 'progress' ? record.phase : phase, text, code, stage:connection.stage,metrics:connection.metrics, updated: Date.now(), downloadId: downloadId ?? record.downloadId} : record);
+    void browser.runtime.sendMessage({type: 'snagly-stream-event', jobId: id, phase, text, code, downloadId,stage:connection.stage,metrics:connection.metrics}).catch(() => {});
   };
   const close = (connection: Connection) => {
     if (connection.closed) return;
@@ -62,6 +63,8 @@ export function createLocalDownloader() {
       if (!item) { await fail(connection, 'browser_interrupted'); return; }
       if (nativeDownloadAccepted(item)) {
         connection.started = true;
+        const total=item.totalBytes>0?item.totalBytes:item.fileSize>0?item.fileSize:undefined;
+        connection.metrics=downloadMetrics({scope:'file',bytes:item.bytesReceived,total,finalSize:item.state==='complete'?total:connection.metrics?.finalSize,estimated:false});
         await publish(connection, item.state === 'complete' ? 'complete' : 'started', item.state === 'complete' ? 'Download concluído no navegador.' : 'Download em andamento. Você pode fechar o Snagly.');
         if (item.state === 'complete') close(connection);
         return;
@@ -82,7 +85,7 @@ export function createLocalDownloader() {
   };
   return {
     status() {
-      return active && !active.closed ? {id: active.request.id, filename: 'YouTube-' + active.request.videoId + (active.request.audio ? '.mp3' : '.mp4'), source: {tabId: active.request.sourceTab}, phase: active.phase, text: active.text, code: active.code,stage:active.stage,transport:active.request.transport??'file', downloadId: active.downloadId} : undefined;
+      return active && !active.closed ? {id: active.request.id, filename: 'YouTube-' + active.request.videoId + (active.request.audio ? '.mp3' : '.mp4'), source: {tabId: active.request.sourceTab}, phase: active.phase, text: active.text, code: active.code,stage:active.stage,metrics:active.metrics,transport:active.request.transport??'file', downloadId: active.downloadId} : undefined;
     },
     async start(request: LocalDownloadRequest) {
       if (!validLocalRequest(request)) return {ok: false, code: 'invalid_response'};
@@ -112,6 +115,7 @@ export function createLocalDownloader() {
           if (message.type === 'error') { await fail(current, localError(message.code).code); return; }
           if (message.type === 'progress') {
             const described=describeLocalProgress(message);
+            if(described){const metrics=downloadMetrics({scope:message.stage==='receiving'?'file':'source',bytes:message.bytes??undefined,total:message.total??undefined,speed:message.speed??undefined,estimated:message.estimated??undefined});if(metrics&&(metrics.bytes!==undefined||metrics.total!==undefined))current.metrics=metrics;}
             if(described&&(described.stage!==current.stage||Date.now()-current.lastProgress>=1000)){
               current.lastProgress = Date.now();
               current.stage=described.stage;
@@ -123,6 +127,7 @@ export function createLocalDownloader() {
           if (message.type !== 'ready' || current.ready) return;
           current.ready = true;
           if (message.filename !== filename || !(message.transport==='direct'&&!request.audio?validDirectYouTubeUrl(message.url):validLocalUrl(message.url, filename))) { await fail(current, 'invalid_response'); return; }
+          if(message.transport==='file'&&typeof message.size==='number')current.metrics=downloadMetrics({scope:'file',bytes:0,total:message.size,finalSize:message.size,estimated:false});
           try {
             const id = await browser.downloads.download({url: message.url, filename, conflictAction: 'uniquify'});
             current.downloadId = id;
@@ -147,6 +152,8 @@ export function createLocalDownloader() {
       if (!connection || connection.downloadId !== id || connection.closed) return false;
       if (connection.failed) return true;
       if (state === 'complete') {
+        const [item]=await browser.downloads.search({id}).catch(()=>[]);
+        if(item){const size=item.fileSize>0?item.fileSize:item.totalBytes>0?item.totalBytes:undefined;connection.metrics=downloadMetrics({scope:'file',bytes:item.bytesReceived,total:size,finalSize:size,estimated:false});}
         await publish(connection, 'complete', 'Download concluído no navegador.');
         close(connection);
       } else if (error === 'USER_CANCELED') await cancel(connection.request.id);

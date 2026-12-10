@@ -32,6 +32,48 @@ impl Default for Progress {
         }
     }
 }
+fn part_total(
+    bytes: u64,
+    total: Option<u64>,
+    estimate: Option<u64>,
+    previous: (u64, Option<u64>, bool),
+    finished: bool,
+) -> (u64, Option<u64>, bool) {
+    if finished {
+        return (bytes, Some(bytes), false);
+    }
+    if let Some(total) = total.filter(|n| *n >= bytes) {
+        return (bytes, Some(total), false);
+    }
+    if !previous.2 {
+        if let Some(total) = previous.1.filter(|n| *n >= bytes) {
+            return (bytes, Some(total), false);
+        }
+    }
+    let estimate = estimate.or(previous.1).filter(|n| *n >= bytes);
+    (bytes, estimate, estimate.is_some())
+}
+#[test]
+fn transfer_estimates_refresh_and_finish_with_measured_bytes() {
+    let old = (0, Some(100), true);
+    assert_eq!(
+        part_total(50, None, Some(200), old, false),
+        (50, Some(200), true)
+    );
+    assert_eq!(part_total(150, None, None, old, false), (150, None, false));
+    assert_eq!(
+        part_total(50, Some(180), Some(200), old, false),
+        (50, Some(180), false)
+    );
+    assert_eq!(
+        part_total(190, None, Some(200), old, true),
+        (190, Some(190), false)
+    );
+    assert_eq!(
+        part_total(100, None, Some(300), (50, Some(250), false), false),
+        (100, Some(250), false)
+    );
+}
 pub fn observe(line: &[u8], job: &Job, output: &Shared) {
     observe_parts(
         line,
@@ -74,6 +116,7 @@ pub fn observe_parts(
         "downloading"
     };
     let mut changed = false;
+    let mut finished = false;
     if !processing {
         let Some(id) = value["format"].as_str().filter(|s| {
             s.len() <= 128
@@ -89,21 +132,18 @@ pub fn observe_parts(
         let total = p["total_bytes"]
             .as_u64()
             .filter(|n| *n > 0 && *n <= MAX_OUTPUT);
-        let estimate = total.or(p["total_bytes_estimate"]
+        let estimate = p["total_bytes_estimate"]
             .as_u64()
-            .filter(|n| *n > 0 && *n <= MAX_OUTPUT));
+            .filter(|n| *n > 0 && *n <= MAX_OUTPUT);
         if stats.parts.len() >= 8 && !stats.parts.contains_key(id) {
             return;
         }
         let old = stats.parts.get(id).copied().unwrap_or((0, None, false));
+        finished = p["status"].as_str() == Some("finished");
         changed = bytes > old.0;
         stats.parts.insert(
             id.to_owned(),
-            (
-                bytes,
-                total.or(old.1).or(estimate),
-                total.is_none() && (old.2 || old.1.is_none() && estimate.is_some()),
-            ),
+            part_total(bytes, total, estimate, old, finished),
         );
     }
     if changed || stats.stage != stage {
@@ -111,7 +151,7 @@ pub fn observe_parts(
             *activity = Instant::now();
         }
     }
-    if stats.stage == stage && stats.last.elapsed().as_millis() < 1000 {
+    if !finished && stats.stage == stage && stats.last.elapsed().as_millis() < 1000 {
         return;
     }
     stats.stage = stage.into();
@@ -197,16 +237,29 @@ pub fn prepare(
     }
     let _ = diagnostics.join();
     wait(pid, job)?;
+    *job.failure.lock().map_err(|_| "processing")? = None;
     let info: Value = serde_json::from_slice(&metadata).map_err(|_| "unsupported")?;
     planner::validate(&info, request).map_err(str::to_owned)?;
     let selected = planner::selected(&info);
+    let total = selected.iter().try_fold(0u64, |sum, f| {
+        f["filesize"]
+            .as_u64()
+            .or(f["filesize_approx"].as_u64())
+            .map(|n| sum.saturating_add(n))
+    });
+    let estimated = selected.iter().any(|f| f["filesize"].as_u64().is_none());
     if let Some(video) = selected
         .iter()
         .find(|v| v["vcodec"].as_str().is_some_and(|s| s != "none"))
     {
         send(
             output,
-            json!({"type":"progress","id":job.id,"stage":"selected","height":video["height"].as_u64(),"fps":video["fps"].as_f64()}),
+            json!({"type":"progress","id":job.id,"stage":"selected","height":video["height"].as_u64(),"fps":video["fps"].as_f64(),"bytes":0,"total":total,"estimated":estimated}),
+        );
+    } else {
+        send(
+            output,
+            json!({"type":"progress","id":job.id,"stage":"downloading","bytes":0,"total":total,"estimated":estimated}),
         );
     }
     if let Some(url) = planner::direct(&info, request) {
@@ -256,7 +309,7 @@ pub fn prepare(
         .ok_or("processing")?;
     let writer = thread::spawn(move || {
         let mut stdin = stdin;
-        let _ = stdin.write_all(&metadata);
+        stdin.write_all(&metadata)
     });
     let mut reader = BufReader::new(stdout);
     let mut line = Vec::new();
@@ -278,9 +331,10 @@ pub fn prepare(
             return Err("cancelled".into());
         }
     }
-    let _ = writer.join();
+    let written = writer.join().map_err(|_| "processing")?;
     let _ = diagnostics.join();
     wait(pid, job)?;
+    written.map_err(|_| "invalid_response")?;
     let path = directory.join(if request.audio.is_some() {
         "media.mp3"
     } else {

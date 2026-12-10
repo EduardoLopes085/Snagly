@@ -174,3 +174,23 @@ uma resposta que continue entregando dados após sessenta segundos.
 Se ainda ocorrer uma interrupção, a seção **Dados para diagnóstico** registra
 a etapa de download e categorias fixas da falha, sem URLs ou dados de sessão.
 Esses dados ajudam a distinguir o bloqueio local de uma recusa real do servidor.
+
+## Aparência e informações do download
+
+A janela de download tem temas claro, escuro e automático em **Preferências**.
+A escolha é salva neste navegador; o movimento respeita a configuração do sistema
+ou pode ser reduzido manualmente. Selecionar uma qualidade continua iniciando o
+download, sem uma confirmação adicional.
+
+Durante a preparação pelo Snagly Local, **Total das faixas** representa a soma
+informada por yt-dlp para áudio e vídeo. O símbolo **≈** indica uma estimativa.
+Esse valor não é o tamanho final do contêiner MP4 ou do áudio convertido.
+Depois do processamento, **Arquivo final** mostra o tamanho confirmado em disco,
+que também é enviado na resposta HTTP ao navegador no modo padrão.
+Quando a fonte não fornece o total, a interface informa que ele ainda não é conhecido.
+No modo incremental, o navegador pode continuar sem um tamanho total até a conclusão.
+Velocidade é exibida somente quando há uma medição da transferência; ela não é
+simulada durante a união das faixas ou depois da conclusão.
+
+As métricas são mantidas no registro temporário da sessão para reaparecer quando
+a janela do mesmo vídeo é reaberta. Não são gravadas URLs de mídia nessas métricas.

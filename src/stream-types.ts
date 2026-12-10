@@ -1,4 +1,5 @@
 import {STREAM_HEIGHTS,selectSabrVideo} from './stream-quality.ts';
+import type {DownloadMetrics} from './download-metrics';
 export type StreamScope = 'X'|'Instagram'|'Facebook'|'YouTube';
 export type SabrPlan = {
   videoId:string;url:string;ustreamerConfig:string;formats:Record<string,unknown>[];
@@ -10,7 +11,7 @@ export type StreamSpec = {
   source?:{tabId:number;pageUrl:string};
 };
 export type SabrRelay={id:string;source:{tabId:number;pageUrl:string};videoId:string;expectedUrl:string;url:string;body:number[]};
-export type StreamEvent = {type:'snagly-stream-event';jobId:string;phase:'progress'|'started'|'complete'|'error'|'cancelled';text?:string;downloadId?:number;code?:string;detail?:string;stage?:string};
+export type StreamEvent = {type:'snagly-stream-event';jobId:string;phase:'progress'|'started'|'complete'|'error'|'cancelled';text?:string;downloadId?:number;code?:string;detail?:string;stage?:string;metrics?:DownloadMetrics};
 export const MAX_STREAM_BYTES = 16*1024*1024*1024;
 export const MAX_STREAM_SECONDS = 7200;
 

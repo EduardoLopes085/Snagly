@@ -104,18 +104,23 @@ pub fn direct(info: &Value, request: &Request) -> Option<String> {
         || f["protocol"] != "https"
         || f["vcodec"].as_str().is_none_or(|v| v == "none")
         || f["acodec"].as_str().is_none_or(|v| v == "none")
+        || f["filesize"]
+            .as_u64()
+            .or(f["filesize_approx"].as_u64())
+            .is_some_and(|n| n > MAX_OUTPUT)
     {
         return None;
     }
-    let headers = f["http_headers"]
-        .as_object()
-        .or(info["http_headers"].as_object());
-    if headers.is_some_and(|h| {
-        h.keys().any(|k| {
-            ["cookie", "authorization", "origin", "referer"]
-                .contains(&k.to_ascii_lowercase().as_str())
+    if [f, info]
+        .into_iter()
+        .filter_map(|v| v["http_headers"].as_object())
+        .any(|h| {
+            h.keys().any(|k| {
+                ["cookie", "authorization", "origin", "referer"]
+                    .contains(&k.to_ascii_lowercase().as_str())
+            })
         })
-    }) {
+    {
         return None;
     }
     f["url"]
@@ -155,6 +160,22 @@ mod tests {
             assert!(!media_url(url));
         }
         info["http_headers"] = json!({"Authorization":"secret"});
+        assert!(direct(&info, &r).is_none());
+    }
+    #[test]
+    fn direct_alternative_keeps_size_and_inherited_header_limits() {
+        let r: Request = serde_json::from_value(
+            json!({"type":"start","video_id":"aqz-KE-bpKQ","height":720,"fps":60}),
+        )
+        .unwrap();
+        let video = json!({"height":720,"fps":60,"vcodec":"avc1","acodec":"none"});
+        let complete = json!({"height":720,"fps":60,"vcodec":"avc1","acodec":"aac","ext":"mp4","protocol":"https","url":"https://rr1.googlevideo.com/videoplayback","http_headers":{"User-Agent":"fixture"}});
+        let mut info = json!({"requested_formats":[video,{"vcodec":"none","acodec":"aac"}],"formats":[complete]});
+        assert!(direct(&info, &r).is_some());
+        info["formats"][0]["filesize"] = json!(MAX_OUTPUT + 1);
+        assert!(direct(&info, &r).is_none());
+        info["formats"][0]["filesize"] = json!(1024);
+        info["http_headers"] = json!({"Cookie":"secret"});
         assert!(direct(&info, &r).is_none());
     }
 }

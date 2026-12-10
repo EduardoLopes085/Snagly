@@ -1,0 +1,638 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T02:56:00.363277+00:00",
+  "title": "Design System: Snagly",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "Bg",
+        "tonalRamp": [
+          "oklch(15% 0.0032 161.35)",
+          "oklch(27% 0.0059 161.35)",
+          "oklch(39% 0.0077 161.35)",
+          "oklch(51% 0.0091 161.35)",
+          "oklch(63% 0.0091 161.35)",
+          "oklch(75% 0.0077 161.35)",
+          "oklch(87% 0.0050 161.35)",
+          "oklch(95% 0.0018 161.35)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.88)",
+          "oklch(27% 0.0000 89.88)",
+          "oklch(39% 0.0000 89.88)",
+          "oklch(51% 0.0000 89.88)",
+          "oklch(63% 0.0000 89.88)",
+          "oklch(75% 0.0000 89.88)",
+          "oklch(87% 0.0000 89.88)",
+          "oklch(95% 0.0000 89.88)"
+        ]
+      },
+      "soft": {
+        "role": "neutral",
+        "displayName": "Soft",
+        "tonalRamp": [
+          "oklch(15% 0.0020 153.78)",
+          "oklch(27% 0.0038 153.78)",
+          "oklch(39% 0.0049 153.78)",
+          "oklch(51% 0.0058 153.78)",
+          "oklch(63% 0.0058 153.78)",
+          "oklch(75% 0.0049 153.78)",
+          "oklch(87% 0.0032 153.78)",
+          "oklch(95% 0.0012 153.78)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "tonalRamp": [
+          "oklch(15% 0.0162 168.50)",
+          "oklch(27% 0.0302 168.50)",
+          "oklch(39% 0.0395 168.50)",
+          "oklch(51% 0.0464 168.50)",
+          "oklch(63% 0.0464 168.50)",
+          "oklch(75% 0.0395 168.50)",
+          "oklch(87% 0.0255 168.50)",
+          "oklch(95% 0.0093 168.50)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "tonalRamp": [
+          "oklch(15% 0.0111 163.31)",
+          "oklch(27% 0.0206 163.31)",
+          "oklch(39% 0.0270 163.31)",
+          "oklch(51% 0.0317 163.31)",
+          "oklch(63% 0.0317 163.31)",
+          "oklch(75% 0.0270 163.31)",
+          "oklch(87% 0.0174 163.31)",
+          "oklch(95% 0.0063 163.31)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "tonalRamp": [
+          "oklch(15% 0.0065 155.77)",
+          "oklch(27% 0.0121 155.77)",
+          "oklch(39% 0.0158 155.77)",
+          "oklch(51% 0.0186 155.77)",
+          "oklch(63% 0.0186 155.77)",
+          "oklch(75% 0.0158 155.77)",
+          "oklch(87% 0.0102 155.77)",
+          "oklch(95% 0.0037 155.77)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Accent",
+        "tonalRamp": [
+          "oklch(15% 0.0302 166.16)",
+          "oklch(27% 0.0560 166.16)",
+          "oklch(39% 0.0732 166.16)",
+          "oklch(51% 0.0862 166.16)",
+          "oklch(63% 0.0862 166.16)",
+          "oklch(75% 0.0732 166.16)",
+          "oklch(87% 0.0474 166.16)",
+          "oklch(95% 0.0172 166.16)"
+        ]
+      },
+      "on-accent": {
+        "role": "neutral",
+        "displayName": "On Accent",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.88)",
+          "oklch(27% 0.0000 89.88)",
+          "oklch(39% 0.0000 89.88)",
+          "oklch(51% 0.0000 89.88)",
+          "oklch(63% 0.0000 89.88)",
+          "oklch(75% 0.0000 89.88)",
+          "oklch(87% 0.0000 89.88)",
+          "oklch(95% 0.0000 89.88)"
+        ]
+      },
+      "accent-soft": {
+        "role": "neutral",
+        "displayName": "Accent Soft",
+        "tonalRamp": [
+          "oklch(15% 0.0090 158.19)",
+          "oklch(27% 0.0167 158.19)",
+          "oklch(39% 0.0218 158.19)",
+          "oklch(51% 0.0257 158.19)",
+          "oklch(63% 0.0257 158.19)",
+          "oklch(75% 0.0218 158.19)",
+          "oklch(87% 0.0141 158.19)",
+          "oklch(95% 0.0051 158.19)"
+        ]
+      },
+      "header": {
+        "role": "neutral",
+        "displayName": "Header",
+        "tonalRamp": [
+          "oklch(15% 0.0190 170.51)",
+          "oklch(27% 0.0353 170.51)",
+          "oklch(39% 0.0461 170.51)",
+          "oklch(51% 0.0542 170.51)",
+          "oklch(63% 0.0542 170.51)",
+          "oklch(75% 0.0461 170.51)",
+          "oklch(87% 0.0298 170.51)",
+          "oklch(95% 0.0108 170.51)"
+        ]
+      },
+      "error": {
+        "role": "neutral",
+        "displayName": "Error",
+        "tonalRamp": [
+          "oklch(15% 0.0350 28.57)",
+          "oklch(27% 0.0650 28.57)",
+          "oklch(39% 0.0850 28.57)",
+          "oklch(51% 0.1000 28.57)",
+          "oklch(63% 0.1000 28.57)",
+          "oklch(75% 0.0850 28.57)",
+          "oklch(87% 0.0550 28.57)",
+          "oklch(95% 0.0200 28.57)"
+        ]
+      },
+      "success": {
+        "role": "neutral",
+        "displayName": "Success",
+        "tonalRamp": [
+          "oklch(15% 0.0318 158.58)",
+          "oklch(27% 0.0590 158.58)",
+          "oklch(39% 0.0772 158.58)",
+          "oklch(51% 0.0908 158.58)",
+          "oklch(63% 0.0908 158.58)",
+          "oklch(75% 0.0772 158.58)",
+          "oklch(87% 0.0499 158.58)",
+          "oklch(95% 0.0182 158.58)"
+        ]
+      },
+      "preview": {
+        "role": "neutral",
+        "displayName": "Preview",
+        "tonalRamp": [
+          "oklch(15% 0.0107 170.07)",
+          "oklch(27% 0.0198 170.07)",
+          "oklch(39% 0.0259 170.07)",
+          "oklch(51% 0.0305 170.07)",
+          "oklch(63% 0.0305 170.07)",
+          "oklch(75% 0.0259 170.07)",
+          "oklch(87% 0.0168 170.07)",
+          "oklch(95% 0.0061 170.07)"
+        ]
+      },
+      "focus": {
+        "role": "neutral",
+        "displayName": "Focus",
+        "tonalRamp": [
+          "oklch(15% 0.0322 166.26)",
+          "oklch(27% 0.0597 166.26)",
+          "oklch(39% 0.0781 166.26)",
+          "oklch(51% 0.0919 166.26)",
+          "oklch(63% 0.0919 166.26)",
+          "oklch(75% 0.0781 166.26)",
+          "oklch(87% 0.0505 166.26)",
+          "oklch(95% 0.0184 166.26)"
+        ]
+      },
+      "dark-bg": {
+        "role": "neutral",
+        "displayName": "Dark Bg",
+        "tonalRamp": [
+          "oklch(15% 0.0077 169.79)",
+          "oklch(27% 0.0142 169.79)",
+          "oklch(39% 0.0186 169.79)",
+          "oklch(51% 0.0219 169.79)",
+          "oklch(63% 0.0219 169.79)",
+          "oklch(75% 0.0186 169.79)",
+          "oklch(87% 0.0120 169.79)",
+          "oklch(95% 0.0044 169.79)"
+        ]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Dark Surface",
+        "tonalRamp": [
+          "oklch(15% 0.0112 165.13)",
+          "oklch(27% 0.0208 165.13)",
+          "oklch(39% 0.0272 165.13)",
+          "oklch(51% 0.0320 165.13)",
+          "oklch(63% 0.0320 165.13)",
+          "oklch(75% 0.0272 165.13)",
+          "oklch(87% 0.0176 165.13)",
+          "oklch(95% 0.0064 165.13)"
+        ]
+      },
+      "dark-soft": {
+        "role": "neutral",
+        "displayName": "Dark Soft",
+        "tonalRamp": [
+          "oklch(15% 0.0130 164.41)",
+          "oklch(27% 0.0242 164.41)",
+          "oklch(39% 0.0316 164.41)",
+          "oklch(51% 0.0372 164.41)",
+          "oklch(63% 0.0372 164.41)",
+          "oklch(75% 0.0316 164.41)",
+          "oklch(87% 0.0204 164.41)",
+          "oklch(95% 0.0074 164.41)"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Dark Ink",
+        "tonalRamp": [
+          "oklch(15% 0.0052 151.77)",
+          "oklch(27% 0.0097 151.77)",
+          "oklch(39% 0.0127 151.77)",
+          "oklch(51% 0.0149 151.77)",
+          "oklch(63% 0.0149 151.77)",
+          "oklch(75% 0.0127 151.77)",
+          "oklch(87% 0.0082 151.77)",
+          "oklch(95% 0.0030 151.77)"
+        ]
+      },
+      "dark-muted": {
+        "role": "neutral",
+        "displayName": "Dark Muted",
+        "tonalRamp": [
+          "oklch(15% 0.0111 155.83)",
+          "oklch(27% 0.0206 155.83)",
+          "oklch(39% 0.0269 155.83)",
+          "oklch(51% 0.0317 155.83)",
+          "oklch(63% 0.0317 155.83)",
+          "oklch(75% 0.0269 155.83)",
+          "oklch(87% 0.0174 155.83)",
+          "oklch(95% 0.0063 155.83)"
+        ]
+      },
+      "dark-line": {
+        "role": "neutral",
+        "displayName": "Dark Line",
+        "tonalRamp": [
+          "oklch(15% 0.0140 158.84)",
+          "oklch(27% 0.0261 158.84)",
+          "oklch(39% 0.0341 158.84)",
+          "oklch(51% 0.0401 158.84)",
+          "oklch(63% 0.0401 158.84)",
+          "oklch(75% 0.0341 158.84)",
+          "oklch(87% 0.0221 158.84)",
+          "oklch(95% 0.0080 158.84)"
+        ]
+      },
+      "dark-accent": {
+        "role": "primary",
+        "displayName": "Dark Accent",
+        "tonalRamp": [
+          "oklch(15% 0.0319 152.97)",
+          "oklch(27% 0.0592 152.97)",
+          "oklch(39% 0.0774 152.97)",
+          "oklch(51% 0.0910 152.97)",
+          "oklch(63% 0.0910 152.97)",
+          "oklch(75% 0.0774 152.97)",
+          "oklch(87% 0.0501 152.97)",
+          "oklch(95% 0.0182 152.97)"
+        ]
+      },
+      "dark-on-accent": {
+        "role": "neutral",
+        "displayName": "Dark On Accent",
+        "tonalRamp": [
+          "oklch(15% 0.0164 154.82)",
+          "oklch(27% 0.0305 154.82)",
+          "oklch(39% 0.0399 154.82)",
+          "oklch(51% 0.0469 154.82)",
+          "oklch(63% 0.0469 154.82)",
+          "oklch(75% 0.0399 154.82)",
+          "oklch(87% 0.0258 154.82)",
+          "oklch(95% 0.0094 154.82)"
+        ]
+      },
+      "dark-accent-soft": {
+        "role": "neutral",
+        "displayName": "Dark Accent Soft",
+        "tonalRamp": [
+          "oklch(15% 0.0198 155.78)",
+          "oklch(27% 0.0367 155.78)",
+          "oklch(39% 0.0480 155.78)",
+          "oklch(51% 0.0565 155.78)",
+          "oklch(63% 0.0565 155.78)",
+          "oklch(75% 0.0480 155.78)",
+          "oklch(87% 0.0311 155.78)",
+          "oklch(95% 0.0113 155.78)"
+        ]
+      },
+      "dark-header": {
+        "role": "neutral",
+        "displayName": "Dark Header",
+        "tonalRamp": [
+          "oklch(15% 0.0192 162.96)",
+          "oklch(27% 0.0356 162.96)",
+          "oklch(39% 0.0465 162.96)",
+          "oklch(51% 0.0547 162.96)",
+          "oklch(63% 0.0547 162.96)",
+          "oklch(75% 0.0465 162.96)",
+          "oklch(87% 0.0301 162.96)",
+          "oklch(95% 0.0109 162.96)"
+        ]
+      },
+      "dark-error": {
+        "role": "neutral",
+        "displayName": "Dark Error",
+        "tonalRamp": [
+          "oklch(15% 0.0261 29.91)",
+          "oklch(27% 0.0485 29.91)",
+          "oklch(39% 0.0635 29.91)",
+          "oklch(51% 0.0746 29.91)",
+          "oklch(63% 0.0746 29.91)",
+          "oklch(75% 0.0635 29.91)",
+          "oklch(87% 0.0411 29.91)",
+          "oklch(95% 0.0149 29.91)"
+        ]
+      },
+      "dark-success": {
+        "role": "neutral",
+        "displayName": "Dark Success",
+        "tonalRamp": [
+          "oklch(15% 0.0319 152.97)",
+          "oklch(27% 0.0592 152.97)",
+          "oklch(39% 0.0774 152.97)",
+          "oklch(51% 0.0910 152.97)",
+          "oklch(63% 0.0910 152.97)",
+          "oklch(75% 0.0774 152.97)",
+          "oklch(87% 0.0501 152.97)",
+          "oklch(95% 0.0182 152.97)"
+        ]
+      },
+      "dark-preview": {
+        "role": "neutral",
+        "displayName": "Dark Preview",
+        "tonalRamp": [
+          "oklch(15% 0.0077 163.63)",
+          "oklch(27% 0.0144 163.63)",
+          "oklch(39% 0.0188 163.63)",
+          "oklch(51% 0.0221 163.63)",
+          "oklch(63% 0.0221 163.63)",
+          "oklch(75% 0.0188 163.63)",
+          "oklch(87% 0.0122 163.63)",
+          "oklch(95% 0.0044 163.63)"
+        ]
+      },
+      "dark-focus": {
+        "role": "neutral",
+        "displayName": "Dark Focus",
+        "tonalRamp": [
+          "oklch(15% 0.0319 152.97)",
+          "oklch(27% 0.0592 152.97)",
+          "oklch(39% 0.0774 152.97)",
+          "oklch(51% 0.0910 152.97)",
+          "oklch(63% 0.0910 152.97)",
+          "oklch(75% 0.0774 152.97)",
+          "oklch(87% 0.0501 152.97)",
+          "oklch(95% 0.0182 152.97)"
+        ]
+      },
+      "header-ink": {
+        "role": "neutral",
+        "displayName": "Header Ink",
+        "tonalRamp": [
+          "oklch(15% 0.0043 157.01)",
+          "oklch(27% 0.0080 157.01)",
+          "oklch(39% 0.0105 157.01)",
+          "oklch(51% 0.0123 157.01)",
+          "oklch(63% 0.0123 157.01)",
+          "oklch(75% 0.0105 157.01)",
+          "oklch(87% 0.0068 157.01)",
+          "oklch(95% 0.0025 157.01)"
+        ]
+      },
+      "header-muted": {
+        "role": "neutral",
+        "displayName": "Header Muted",
+        "tonalRamp": [
+          "oklch(15% 0.0099 158.65)",
+          "oklch(27% 0.0184 158.65)",
+          "oklch(39% 0.0241 158.65)",
+          "oklch(51% 0.0284 158.65)",
+          "oklch(63% 0.0284 158.65)",
+          "oklch(75% 0.0241 158.65)",
+          "oklch(87% 0.0156 158.65)",
+          "oklch(95% 0.0057 158.65)"
+        ]
+      },
+      "header-line": {
+        "role": "neutral",
+        "displayName": "Header Line",
+        "tonalRamp": [
+          "oklch(15% 0.0150 160.97)",
+          "oklch(27% 0.0278 160.97)",
+          "oklch(39% 0.0364 160.97)",
+          "oklch(51% 0.0428 160.97)",
+          "oklch(63% 0.0428 160.97)",
+          "oklch(75% 0.0364 160.97)",
+          "oklch(87% 0.0235 160.97)",
+          "oklch(95% 0.0086 160.97)"
+        ]
+      },
+      "header-hover": {
+        "role": "neutral",
+        "displayName": "Header Hover",
+        "tonalRamp": [
+          "oklch(15% 0.0227 160.51)",
+          "oklch(27% 0.0422 160.51)",
+          "oklch(39% 0.0552 160.51)",
+          "oklch(51% 0.0650 160.51)",
+          "oklch(63% 0.0650 160.51)",
+          "oklch(75% 0.0552 160.51)",
+          "oklch(87% 0.0357 160.51)",
+          "oklch(95% 0.0130 160.51)"
+        ]
+      },
+      "preview-ink": {
+        "role": "neutral",
+        "displayName": "Preview Ink",
+        "tonalRamp": [
+          "oklch(15% 0.0106 157.83)",
+          "oklch(27% 0.0196 157.83)",
+          "oklch(39% 0.0257 157.83)",
+          "oklch(51% 0.0302 157.83)",
+          "oklch(63% 0.0302 157.83)",
+          "oklch(75% 0.0257 157.83)",
+          "oklch(87% 0.0166 157.83)",
+          "oklch(95% 0.0060 157.83)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Brand heading."
+      },
+      "workspace-title": {
+        "displayName": "Workspace Title",
+        "purpose": "Main task heading."
+      },
+      "panel-title": {
+        "displayName": "Panel Title",
+        "purpose": "Preferences and empty states."
+      },
+      "media-title": {
+        "displayName": "Media Title",
+        "purpose": "Source title."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "General reading and control text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Format field labels."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Supporting instructions."
+      },
+      "metric-label": {
+        "displayName": "Metric Label",
+        "purpose": "Download metric captions."
+      },
+      "metric-value": {
+        "displayName": "Metric Value",
+        "purpose": "Tabular download values."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "control-state",
+        "value": "160ms ease-out",
+        "purpose": "Control fill, border and press transitions; disabled by reduced motion."
+      },
+      {
+        "name": "step-state",
+        "value": "180ms ease-out",
+        "purpose": "Transfer-step color and border changes; disabled by reduced motion."
+      },
+      {
+        "name": "preferences-reveal",
+        "value": "180ms ease-out",
+        "purpose": "Opacity .4 to 1 and translateY(-5px) to 0; disabled by reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "paired-format-fields",
+        "value": "520px"
+      },
+      {
+        "name": "split-media-card",
+        "value": "740px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Retry or continue an available action.",
+      "html": "<button class=\"ds-primary\">Baixar novamente</button>",
+      "css": ".ds-primary{min-height:44px;padding:10px 16px;border:1px solid var(--line);border-radius:9px;font:600 15px/1.5 \"Segoe UI\",system-ui,sans-serif;cursor:pointer;transition:background-color 160ms ease-out,border-color 160ms ease-out,transform 160ms ease-out;background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.ds-primary:hover{background:var(--ink);color:var(--surface)}.ds-primary:focus-visible{outline:3px solid var(--focus);outline-offset:3px;}.ds-primary:active{transform:translateY(1px)}.ds-primary:disabled{opacity:.55;cursor:not-allowed}@media(prefers-reduced-motion:reduce){.ds-primary{transition:none}}:host-context([data-motion=\"reduced\"]) .ds-primary{transition:none}"
+    },
+    {
+      "name": "Secondary action",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Open a supporting browser action.",
+      "html": "<button class=\"ds-secondary\">Ver downloads</button>",
+      "css": ".ds-secondary{min-height:44px;padding:10px 16px;border:1px solid var(--line);border-radius:9px;font:600 15px/1.5 \"Segoe UI\",system-ui,sans-serif;cursor:pointer;transition:background-color 160ms ease-out,border-color 160ms ease-out,transform 160ms ease-out;background:transparent;color:var(--ink)}.ds-secondary:hover{background:var(--accent-soft)}.ds-secondary:focus-visible{outline:3px solid var(--focus);outline-offset:3px;}.ds-secondary:active{transform:translateY(1px)}.ds-secondary:disabled{opacity:.55;cursor:not-allowed}@media(prefers-reduced-motion:reduce){.ds-secondary{transition:none}}:host-context([data-motion=\"reduced\"]) .ds-secondary{transition:none}"
+    },
+    {
+      "name": "Format field",
+      "kind": "input",
+      "refersTo": "format-select",
+      "description": "Native format selection starts the download in the application.",
+      "html": "<label class=\"ds-field\">V?deo MP4<select class=\"ds-select\"><option>Selecionar resolu??o...</option><option>At? 720p</option></select></label>",
+      "css": ".ds-field{display:block;font:600 14px/1.5 \"Segoe UI\",system-ui,sans-serif;color:var(--ink)}.ds-select{display:block;width:100%;min-height:48px;margin-top:9px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);font:400 15px/1.5 \"Segoe UI\",system-ui,sans-serif;cursor:pointer}.ds-select:hover{border-color:var(--accent)}.ds-select:focus-visible{outline:3px solid var(--focus);outline-offset:3px;}.ds-select:disabled{opacity:.55;cursor:not-allowed}"
+    },
+    {
+      "name": "Header navigation",
+      "kind": "nav",
+      "refersTo": "header-navigation",
+      "description": "Browser downloads and appearance preferences.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Snagly\"><strong class=\"ds-brand\">Snagly</strong><button class=\"ds-nav-action\">Downloads</button><details class=\"ds-nav-details\"><summary>Prefer?ncias</summary><p>Tema e movimento</p></details></nav>",
+      "css": ".ds-nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--header);color:#f1faf4;padding:20px 24px;border-radius:0 0 18px 18px;font:14px/1.5 \"Segoe UI\",system-ui,sans-serif}.ds-brand{font:700 24px/1.3 Manrope,\"Segoe UI\",sans-serif;margin-right:auto}.ds-nav-action,.ds-nav-details>summary{border:1px solid #7b9a89;border-radius:9px;min-height:44px;padding:10px 12px;cursor:pointer;background:transparent;color:#f1faf4;font:600 14px/1.5 \"Segoe UI\",system-ui,sans-serif}.ds-nav-details>summary{display:flex;align-items:center;list-style:none}.ds-nav-action:hover,.ds-nav-details>summary:hover{background:#2a5942}.ds-nav-action:focus-visible,.ds-nav-details>summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px;}.ds-nav-action:active{transform:translateY(1px)}"
+    },
+    {
+      "name": "Media card",
+      "kind": "card",
+      "refersTo": "media-card",
+      "description": "Recognizable source title with a contained preview or honest placeholder.",
+      "html": "<article class=\"ds-card\"><div class=\"ds-preview\">Miniatura indispon?vel</div><div class=\"ds-options\"><h2>V?deo escolhido</h2><p>Escolha uma qualidade para come?ar a baixar.</p></div></article>",
+      "css": ".ds-card{border:1px solid var(--line);border-radius:14px;overflow:clip;background:var(--surface);color:var(--ink)}.ds-preview{display:grid;place-items:center;min-height:52px;background:var(--preview);color:#c9dfd1;font:13px/1.5 \"Segoe UI\",system-ui,sans-serif;padding:12px}.ds-options{padding:24px}.ds-options h2{font:700 1.2rem/1.3 Manrope,\"Segoe UI\",sans-serif;letter-spacing:-.015em;margin:0 0 6px}.ds-options p{color:var(--muted);font:13px/1.5 \"Segoe UI\",system-ui,sans-serif;margin:0}"
+    },
+    {
+      "name": "Close preference",
+      "kind": "input",
+      "description": "A connected checkbox label for closing after browser handoff.",
+      "html": "<label class=\"ds-close\"><input type=\"checkbox\" checked>Fechar ao iniciar no navegador</label>",
+      "css": ".ds-close{display:flex;align-items:flex-start;gap:9px;color:var(--muted);font:400 13px/1.5 \"Segoe UI\",system-ui,sans-serif}.ds-close input{width:16px;height:16px;margin:2px 0 0;accent-color:var(--accent)}.ds-close input:focus-visible{outline:3px solid var(--focus);outline-offset:3px;}"
+    },
+    {
+      "name": "Transfer status",
+      "kind": "custom",
+      "description": "Stage rail and truthful source estimate, illustrated with sample values.",
+      "html": "<section class=\"ds-transfer\" aria-label=\"Exemplo de transfer?ncia\"><ol class=\"ds-steps\"><li class=\"ds-done\">Consultar</li><li class=\"ds-current\" aria-current=\"step\">Transferir</li><li>Processar</li><li>Salvar</li></ol><progress class=\"ds-progress\" value=\"0.4\" max=\"1\" aria-label=\"Exemplo de progresso\"></progress><dl class=\"ds-metrics\"><div><dt>Recebido</dt><dd>4 MiB</dd></div><div><dt>Total das faixas</dt><dd>? 10 MiB</dd></div><div><dt>Velocidade</dt><dd>1 MiB/s</dd></div></dl><p>O total das faixas pode mudar ap?s a uni?o ou convers?o.</p></section>",
+      "css": ".ds-transfer{color:var(--ink);font:13px/1.5 \"Segoe UI\",system-ui,sans-serif}.ds-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:0;list-style:none;margin:0 0 18px;color:var(--muted);font-size:11px}.ds-steps li{padding-top:9px;border-top:3px solid var(--line);text-align:center}.ds-steps .ds-current{color:var(--accent);border-color:var(--accent);font-weight:700}.ds-steps .ds-done{border-color:var(--accent)}.ds-progress{display:block;width:100%;height:7px;accent-color:var(--accent);border:0;margin-bottom:18px}.ds-progress::-webkit-progress-bar{background:var(--soft);border-radius:4px}.ds-progress::-webkit-progress-value{background:var(--accent);border-radius:4px}.ds-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0}.ds-metrics dt{color:var(--muted);font-size:11px;margin-bottom:5px}.ds-metrics dd{margin:0;font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}.ds-transfer p{font-size:12px;color:var(--muted);margin-top:10px}"
+    },
+    {
+      "name": "Recovery disclosure",
+      "kind": "custom",
+      "description": "Contextual native disclosure for setup and recovery.",
+      "html": "<details class=\"ds-help\"><summary>Configurar Snagly Local</summary><p>Confira a instala??o do conector neste navegador.</p><a href=\"#installation\">Abrir guia de instala??o</a></details>",
+      "css": ".ds-help{color:var(--muted);font:13px/1.5 \"Segoe UI\",system-ui,sans-serif}.ds-help summary{width:fit-content;padding:8px 0;cursor:pointer}.ds-help summary:hover{background:var(--accent-soft)}.ds-help summary:focus-visible,.ds-help a:focus-visible{outline:3px solid var(--focus);outline-offset:3px;}.ds-help p{margin:8px 0 12px}.ds-help a{color:var(--accent);text-underline-offset:3px;display:inline-flex;align-items:center;min-height:44px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Green Media Library",
+    "overview": "A quiet media library: deep green framing, green-tinted neutral surfaces, visible source media, and compact native controls. This direction was chosen during implementation of the replacement interface; it is not presented as an explicit visual choice by the user.\n\nThe interface keeps media recognition, format choice, and real transfer state readable in a small extension popup or a dedicated window. Portuguese copy stays direct, headings use bundled Manrope, and native body typography keeps controls familiar without font network requests.",
+    "keyCharacteristics": [
+      "Deep green framing with complete light and dark semantic palettes.",
+      "Media-led surfaces with native format controls and explicit recovery.",
+      "Flat tonal depth, soft corners, and restrained optional motion.",
+      "Readable numeric metrics with source estimates separated from confirmed final size."
+    ],
+    "rules": [
+      {
+        "name": "The Semantic Pair Rule",
+        "body": "Switch foregrounds and surfaces together using the matching theme tokens; the dark accent has its own on-accent foreground.",
+        "section": "colors"
+      },
+      {
+        "name": "The Local Heading Rule",
+        "body": "Use bundled Manrope for headings and the native Segoe UI stack for body copy and controls; do not add font network requests.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tonal Depth Rule",
+        "body": "Separate content with surface tone and fine borders; the shipped interface has no box shadows.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use semantic theme tokens for surfaces, text, status, and focus.",
+      "Do keep quality selection as the immediate download trigger, with the action explained before selection.",
+      "Do label source totals as estimates when appropriate and reserve confirmed final size for the delivered file.",
+      "Do preserve visible keyboard focus, native controls, reduced motion, and wrapping at narrow widths."
+    ],
+    "donts": [
+      "Don't invent resolutions, transfer totals, completion states, or recovery promises.",
+      "Don't add remote font dependencies or replace bundled heading typography with a system display face.",
+      "Don't encode progress or failure using color alone."
+    ]
+  }
+}

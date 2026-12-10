@@ -56,7 +56,7 @@ async function setup(registered=true,network=false){
 
 test('native companion starts the browser download before the local media process finishes',async()=>{
   const harness=await setup();try{
-    const popup=await harness.open();await popup.locator('#immediate-download').check();await popup.locator('[data-local-youtube] select').first().selectOption('720');
+    const popup=await harness.open();await popup.locator('.delivery-options > summary').click();await popup.locator('#immediate-download').check();await popup.locator('[data-local-youtube] select').first().selectOption('720');
     await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.bytesReceived)).toBeGreaterThan(0);
     const first=await harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]);
     expect(first.url).toMatch(/^http:\/\/127\.0\.0\.1:/);expect(first.state).toBe('in_progress');
@@ -77,7 +77,7 @@ test('native companion streams MP3 through the browser download manager',async()
 });
 test('native companion truncation is interrupted by the browser and remains visible on reopen',async()=>{
   const harness=await setup();try{
-    let popup=await harness.open('Fail_Stream');await popup.locator('#immediate-download').check();await popup.locator('#close-after-start').uncheck();await popup.locator('[data-local-youtube] select').first().selectOption('720');
+    let popup=await harness.open('Fail_Stream');await popup.locator('.delivery-options > summary').click();await popup.locator('#immediate-download').check();await popup.locator('#close-after-start').uncheck();await popup.locator('[data-local-youtube] select').first().selectOption('720');
     await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('interrupted');
     await expect(popup.locator('.local-status')).toContainText(/interromp|concluir|receber/i);
     expect(popup.isClosed()).toBe(false);await popup.close();popup=await harness.open('Fail_Stream');
@@ -94,7 +94,7 @@ test('native companion unavailable keeps the window open with installation instr
 
 test('cancelling the browser download stops the yt-dlp child process',async()=>{
   const harness=await setup();try{
-    const popup=await harness.open('Slow_Stream');await popup.locator('#immediate-download').check();await popup.locator('#close-after-start').uncheck();
+    const popup=await harness.open('Slow_Stream');await popup.locator('.delivery-options > summary').click();await popup.locator('#immediate-download').check();await popup.locator('#close-after-start').uncheck();
     await popup.locator('[data-local-youtube] select').first().selectOption('720');
     await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.bytesReceived)).toBeGreaterThan(0);
     const pid=Number(await readFile(join(harness.temporary,'fixture-child.pid'),'utf8'));
@@ -112,6 +112,7 @@ for(const [video,title,retry] of [
   ['Restricted_',/restringiu o acesso/,false],
   ['Network_Fai',/conexão com o vídeo foi interrompida/,true],
   ['Format_Fail',/formato compatível/,true],
+  ['ConvertFail',/Não foi possível concluir/,true],
 ]) test(`local errors explain ${video} without exposing raw diagnostics`,async()=>{
   const harness=await setup();try{
     const popup=await harness.open(video);await popup.locator('#close-after-start').uncheck();
@@ -136,7 +137,7 @@ for(const [video,title,retry] of [
 test('slow extraction still closes only after real browser bytes, beyond thirty seconds',async()=>{
   test.setTimeout(45000);
   const harness=await setup();try{
-    const popup=await harness.open('Delay_Start');await popup.locator('#immediate-download').check();await popup.getByLabel('Vídeo MP4').selectOption('720');
+    const popup=await harness.open('Delay_Start');await popup.locator('.delivery-options > summary').click();await popup.locator('#immediate-download').check();await popup.getByLabel('Vídeo MP4').selectOption('720');
     await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('in_progress');
     expect(popup.isClosed()).toBe(false);
     await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.bytesReceived),{timeout:38000,intervals:[1000]}).toBeGreaterThan(0);
@@ -165,6 +166,7 @@ test('prepared files expose an exact size, safe HTTP ranges and clean their temp
     expect(message.transport).toBe('file');
     const head=await fetch(url,{method:'HEAD'});const size=Number(head.headers.get('content-length'));
     expect(size).toBeGreaterThan(2*1024*1024);expect(head.headers.get('accept-ranges')).toBe('bytes');
+    expect(message.size).toBe(size);
     const partial=await fetch(url,{headers:{Range:'bytes=0-31'}});
     expect(partial.status).toBe(206);expect(partial.headers.get('content-range')).toBe(`bytes 0-31/${size}`);expect((await partial.arrayBuffer()).byteLength).toBe(32);
     const suffix=await fetch(url,{headers:{Range:'bytes=-16'}});expect(suffix.status).toBe(206);expect((await suffix.arrayBuffer()).byteLength).toBe(16);
@@ -187,6 +189,9 @@ test('prepared mode reports transfer before creating a browser download',async()
   const harness=await setup();try{
     const popup=await harness.open();await popup.locator('#close-after-start').uncheck();await popup.getByLabel('Vídeo MP4').selectOption('720');
     await expect(popup.locator('.local-status strong')).toContainText(/Baixando as faixas/);
+    await expect(popup.locator('.download-metrics')).toContainText('Total das faixas');
+    const preparing=await harness.worker.evaluate(async()=> (await chrome.storage.session.get('snaglyLastDownload')).snaglyLastDownload);
+    expect(preparing.metrics.scope).toBe('source');expect(preparing.metrics.bytes).toBeGreaterThanOrEqual(0);
     expect(await harness.worker.evaluate(async()=> (await chrome.downloads.search({})).length)).toBe(0);
     await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('complete');
     const item=await harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]);expect(item.totalBytes).toBeGreaterThan(0);
@@ -219,5 +224,47 @@ test('cancelling file preparation stops the child before any browser download is
     await expect(popup.locator('.local-status strong')).toContainText('Download cancelado');
     expect(await harness.worker.evaluate(async()=> (await chrome.downloads.search({})).length)).toBe(0);
     await expect.poll(async()=>{const result=await run('powershell.exe',['-NoProfile','-Command',`[bool](Get-Process -Id ${pid} -ErrorAction SilentlyContinue)`],{windowsHide:true});return result.stdout.trim();}).toBe('False');
+  }finally{await harness.close();}
+});
+
+test('appearance preferences persist and remain usable at narrow and wide widths',async()=>{
+  const harness=await setup(false);try{
+    await harness.context.route('https://i.ytimg.com/**',route=>route.abort());
+    const popup=await harness.open();
+    for(const width of [320,600,960]){
+      await popup.setViewportSize({width,height:680});
+      await popup.locator('#preferences summary').click();
+      await popup.getByLabel('Tema',{exact:true}).selectOption('dark');
+      await expect(popup.locator('html')).toHaveAttribute('data-scheme','dark');
+      await expect(popup.locator('.preferences-content')).toBeInViewport();
+      expect(await popup.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await popup.getByLabel('Tema',{exact:true}).selectOption('light');
+      await popup.keyboard.press('Escape');
+      await expect(popup.locator('#preferences')).not.toHaveAttribute('open');
+    }
+    await popup.locator('#preferences summary').click();
+    await popup.getByLabel('Tema',{exact:true}).selectOption('dark');
+    await popup.getByLabel('Movimento',{exact:true}).selectOption('reduced');
+    await popup.reload();
+    await expect(popup.locator('html')).toHaveAttribute('data-scheme','dark');
+    await expect(popup.locator('html')).toHaveAttribute('data-motion','reduced');
+    await popup.locator('#preferences summary').click();
+    await popup.getByLabel('Tema',{exact:true}).selectOption('system');
+    await popup.emulateMedia({colorScheme:'light'});await expect(popup.locator('html')).toHaveAttribute('data-scheme','light');
+    await popup.emulateMedia({colorScheme:'dark'});await expect(popup.locator('html')).toHaveAttribute('data-scheme','dark');
+  }finally{await harness.close();}
+});
+
+test('prepared downloads preserve numeric totals through completion and reopening',async()=>{
+  const harness=await setup();try{
+    const popup=await harness.open();await popup.locator('#close-after-start').uncheck();
+    await popup.locator('[data-local-youtube] select').first().selectOption('720');
+    await expect.poll(()=>harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('complete');
+    const saved=await harness.worker.evaluate(async()=> (await chrome.downloads.search({}))[0]);
+    await expect(popup.locator('.download-metrics')).toContainText('Arquivo final');
+    const record=await harness.worker.evaluate(async()=> (await chrome.storage.session.get('snaglyLastDownload')).snaglyLastDownload);
+    expect(record.metrics.finalSize).toBe(saved.fileSize);expect(record.metrics.total).toBe(saved.fileSize);
+    await popup.close();const reopened=await harness.open();await expect(reopened.locator('.download-metrics')).toContainText('Arquivo final');
+    expect(await reopened.locator('.download-metrics dd').nth(1).innerText()).not.toContain('informado');
   }finally{await harness.close();}
 });

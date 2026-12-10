@@ -14,14 +14,22 @@ fn main(){
             if id=="Direct_File"{println!("{{\"id\":\"{id}\",\"duration\":1,\"url\":\"https://rr1.googlevideo.com/videoplayback?token=fixture\",\"ext\":\"mp4\",\"protocol\":\"https\",\"vcodec\":\"avc1\",\"acodec\":\"aac\",\"height\":360,\"fps\":30}}");return;}
             println!("{{\"id\":\"{id}\",\"duration\":1,\"requested_formats\":[{{\"format_id\":\"video\",\"url\":\"https://rr1.googlevideo.com/videoplayback\",\"protocol\":\"https\",\"vcodec\":\"avc1\",\"acodec\":\"none\",\"height\":360,\"fps\":30}},{{\"format_id\":\"audio\",\"url\":\"https://rr1.googlevideo.com/videoplayback\",\"protocol\":\"https\",\"vcodec\":\"none\",\"acodec\":\"aac\"}}]}}");return;
         }
-        if args.iter().any(|s|s=="--load-info-json"){use std::io::Read;let mut metadata=String::new();io::stdin().read_to_string(&mut metadata).unwrap();}
+        let mut conversion_failure=false;
+        if args.iter().any(|s|s=="--load-info-json"){use std::io::Read;let mut metadata=String::new();io::stdin().read_to_string(&mut metadata).unwrap();conversion_failure=metadata.contains("ConvertFail");}
         // Model yt-dlp owning a child, rather than returning media metadata.
         use std::os::windows::process::CommandExt;
         let binary=std::path::Path::new(&args[0]).with_file_name("ffmpeg.exe");
-        let status=std::process::Command::new(binary).args(&args[1..]).creation_flags(0x08000000).status().unwrap();
+        let mut command=std::process::Command::new(binary);command.args(&args[1..]);
+        if conversion_failure { eprintln!("WARNING: Connection reset by peer https://private/token?secret=DO_NOT_EXPOSE");command.arg("--fixture-conversion-failure"); }
+        let status=command.creation_flags(0x08000000).status().unwrap();
         std::process::exit(status.code().unwrap_or(1));
     }
     std::fs::write(std::path::Path::new(&args[0]).with_file_name("fixture-child.pid"),std::process::id().to_string()).unwrap();
+    if args.iter().any(|s|s=="--fixture-conversion-failure") {
+        thread::sleep(Duration::from_millis(100));
+        eprintln!("SNAGLY_PROCESS:started\nERROR: Postprocessing: Conversion failed! https://private/token?secret=DO_NOT_EXPOSE");
+        std::process::exit(1);
+    }
     let file_mode=args.iter().any(|s|s=="--load-info-json");
     let audio=args.iter().any(|s|s.contains("-f mp3"))||args.windows(2).any(|s|s==["--audio-format","mp3"]);
     let mut bytes=if audio{include_bytes!("../../../tests/e2e/fixtures/native-audio.mp3").to_vec()}else{include_bytes!("../../../tests/e2e/fixtures/clip.mp4").to_vec()};

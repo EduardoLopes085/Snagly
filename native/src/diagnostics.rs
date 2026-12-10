@@ -53,9 +53,18 @@ fn classify(bytes: &[u8]) -> Option<&'static str> {
         || line.contains("no video formats found")
     {
         Some("format_unavailable")
-    } else if line.contains("ffmpeg not found") || line.contains("no supported javascript runtime")
+    } else if line.contains("ffmpeg not found")
+        || line.contains("ffprobe not found")
+        || line.contains("ffprobe and ffmpeg not found")
+        || line.contains("no supported javascript runtime")
     {
         Some("tools_missing")
+    } else if line.contains("conversion failed")
+        || line.contains("error opening output")
+        || line.contains("could not write header")
+        || line.contains("error initializing output stream")
+    {
+        Some("processing")
     } else if line.contains("timed out")
         || line.contains("connection reset")
         || line.contains("unable to download")
@@ -93,5 +102,17 @@ mod tests {
         assert_eq!(d.feed(b"ERROR: certificate verify failed\n"), Some("tls"));
         assert_eq!(d.feed(b"ERROR: Video unavailable\n"), Some("unavailable"));
         assert_eq!(d.feed(b"ERROR: unknown https://private/secret\n"), None);
+        assert_eq!(
+            d.feed(b"ERROR: ffprobe and ffmpeg not found\n"),
+            Some("tools_missing")
+        );
+        assert_eq!(
+            d.feed(b"ERROR: Postprocessing: Conversion failed!\n"),
+            Some("processing")
+        );
+        assert_eq!(
+            d.feed(b"Could not write header: https://private/token\n"),
+            Some("processing")
+        );
     }
 }

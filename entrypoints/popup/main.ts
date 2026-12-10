@@ -8,6 +8,8 @@ import { instagramSnapshot } from '../../src/instagram-snapshot';
 import { resolveMediaTarget } from '../../src/target';
 import { youtubeContext, youtubePlayerRequest } from '../../src/youtube-target';
 import {streamUrl,type StreamSpec} from '../../src/stream-types';
+import {initializeAppUi} from '../../src/app-ui';
+import {decorateFormatLabels} from '../../src/ui-components';
 
 const list = document.querySelector<HTMLUListElement>('#media')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
@@ -38,6 +40,7 @@ const message = browser.i18n.getMessage.bind(browser.i18n);
 document.documentElement.lang = browser.i18n.getUILanguage();
 refresh.textContent = message('refresh');
 rights.textContent = message('rights');
+const appUi=initializeAppUi();
 
 async function scan(
   checkPublicPlayer = false,
@@ -55,9 +58,11 @@ async function scan(
   lookupSite = undefined;
   status.textContent = message('scanning');
   refresh.disabled = true;
+  appUi.scanning(true);
   try {
     const tab = params.has('tab') ? await browser.tabs.get(sourceTab) : (await browser.tabs.query({ active: true, currentWindow: true }))[0];
     if (tab?.id === undefined) throw new Error();
+    appUi.source(tab.url);
     if (tab.url && ['youtube.com','www.youtube.com','m.youtube.com'].includes(new URL(tab.url).hostname)) {
       await scanYouTube(tab.id,generation);
       return;
@@ -239,7 +244,7 @@ async function scan(
   } catch {
     if (generation === scanGeneration) status.textContent = message('unavailable');
   } finally {
-    if (generation === scanGeneration) refresh.disabled = retryTimer !== undefined;
+    if (generation === scanGeneration) {refresh.disabled = retryTimer !== undefined;appUi.scanning(retryTimer!==undefined);}
   }
 }
 
@@ -460,7 +465,8 @@ function addDownload(choices: Choice[], posters: string[], options?: {title?:str
     } catch (error) { feedback.textContent = error instanceof Error ? error.message : 'Falha ao converter o áudio.'; }
     finally { audio.disabled = false; resolution.disabled = !!options?.videoUnavailable; refresh.disabled = false; audio.value = ''; }
   });
-  panel.append(title,origin,videoLabel,audioLabel,feedback);
+  const formatOptions=document.createElement('div');formatOptions.className='format-options';decorateFormatLabels(videoLabel,audioLabel);formatOptions.append(videoLabel,audioLabel);
+  panel.append(title,origin,formatOptions,feedback);
   item.append(preview,panel);
   list.append(item);
 }
