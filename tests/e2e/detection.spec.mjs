@@ -20,7 +20,7 @@ const token = "a1111111-1111-4111-8111-111111111111";
 const selectedToken = "b2222222-2222-4222-8222-222222222222";
 const extension = resolve(".output/chrome-mv3");
 const test = base.extend({
-  context: async ({}, use, info) => {
+  context: async ({locale}, use, info) => {
     let installed=extension;
     let temporary;
     let mediaServer;
@@ -39,6 +39,7 @@ const test = base.extend({
       channel: "chromium",
       executablePath: process.env.SNAGLY_CHROMIUM_PATH,
       headless: true,
+      locale,
       args: [
         `--disable-extensions-except=${installed}`,
         `--load-extension=${installed}`,
@@ -64,7 +65,9 @@ const test = base.extend({
 
 async function checkNativeStreaming(context,popup,audioOnly=false,expectedVideo={codec:'avc'}) {
   const worker=context.serviceWorkers()[0];
-  await expect.poll(async()=>popup.isClosed()?'closed':await popup.locator('.feedback').textContent(),{timeout:15000}).toBe('closed');
+  // Closing after browser acceptance is expected. A DOM read can race that
+  // closure; verify the download and its contents through the worker below.
+  await expect.poll(()=>popup.isClosed(),{timeout:15000}).toBe(true);
   await expect.poll(()=>worker.evaluate(async()=> (await chrome.downloads.search({}))[0]?.state)).toBe('complete');
   const saved=await worker.evaluate(async()=> (await chrome.downloads.search({}))[0]);
   expect(saved.url).toMatch(/^blob:chrome-extension:/);
@@ -419,6 +422,8 @@ test('YouTube ignores stale responses after SPA navigation',async ({context,page
   await expect(popup.locator('#media li')).toHaveCount(0);
 });
 
+for(const locale of ['en-US','pt-BR'])test.describe('Protected player / '+locale,()=>{
+test.use({locale});
 test('YouTube does not query or offer downloads for a protected selected player',async ({context,page}) => {
   await fixture(page,'https://www.youtube.com/watch?v='+youtubeId,'<div id="movie_player"><video width="200" height="100"></video></div>');
   await page.locator('#movie_player').evaluate((node,response) => {
@@ -428,9 +433,10 @@ test('YouTube does not query or offer downloads for a protected selected player'
   let requests=0;
   await context.route('**/youtubei/v1/player*',route => {requests++;return route.abort();});
   const popup=await openPopup(context,page);
-  await expect(popup.locator('#status')).toContainText(/protected|proteg/);
+  await expect(popup.locator('#status')).toContainText(/protected|proteg/i);
   expect(requests).toBe(0);
   await expect(popup.locator('#media li')).toHaveCount(0);
+});
 });
 
 test('YouTube queries as the actual browser with its existing same-origin session',async ({context,page}) => {
