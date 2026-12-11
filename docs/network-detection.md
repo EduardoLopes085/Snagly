@@ -11,7 +11,11 @@ tipo/tamanho. Não são capturados cookies, Authorization, corpos de requisiçã
 ou o conteúdo das mensagens. O cache contém apenas metadados em memória:
 128 candidatos por aba, 512 globais e validade de dez minutos. URLs assinadas
 são preservadas integralmente para uso transitório, sem logs ou armazenamento
-persistente. Navegação, fechamento da aba e revogação limpam os candidatos.
+persistente. Navegação para um novo documento em um site permitido, fechamento
+da aba e revogação limpam os candidatos. A limpeza de navegação ocorre em
+`onBeforeRequest` da página principal, antes dos cabeçalhos das novas mídias.
+Alterações de URL por `history.pushState` no mesmo documento preservam o cache:
+a consulta continua exigindo a identidade do vídeo selecionado e seu documento.
 
 O cache complementa os adaptadores existentes. A consulta exige o elemento
 anteriormente selecionado e o mesmo documento/frame. A correspondência usa

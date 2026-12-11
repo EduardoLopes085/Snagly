@@ -15,7 +15,13 @@ export function observeNetworkMedia(){
     return undefined;
   },{urls:['https://video.twimg.com/*','https://*.cdninstagram.com/*','https://*.fbcdn.net/*','https://*.googlevideo.com/*']},['responseHeaders']);
   browser.tabs.onRemoved.addListener(id=>index.clear(id));
-  browser.tabs.onUpdated.addListener((id,change)=>{if(change.url||change.status==='loading')index.clear(id);});
+  // Invalidate at the start of a real document navigation. tabs.onUpdated can
+  // arrive after the new media headers, or describe a same-document SPA update.
+  // Neither event should erase observations from the selected current document.
+  browser.webRequest.onBeforeRequest.addListener((details):undefined=>{index.clear(details.tabId);return undefined;},{
+    urls:['https://*.x.com/*','https://*.twitter.com/*','https://*.instagram.com/*','https://*.facebook.com/*','https://*.youtube.com/*'],
+    types:['main_frame'],
+  });
   browser.permissions.onRemoved.addListener(()=>{void browser.tabs.query({}).then(tabs=>tabs.forEach(t=>{if(t.id!==undefined)index.clear(t.id);}));});
   return async(request:{tabId:number;pageUrl:string;token:string})=>{
     if(!Number.isInteger(request?.tabId)||request.tabId<0||typeof request.pageUrl!=='string'||request.pageUrl.length>16384||!networkSite(request.pageUrl)||typeof request.token!=='string')return [];

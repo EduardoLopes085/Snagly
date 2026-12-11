@@ -32,6 +32,7 @@ async function setup(registered=true,network=false){
     await cp(resolve('.output/chrome-mv3'),extension,{recursive:true});await replaceHost(extension,name);
     if(network){const path=join(extension,'manifest.json');const manifest=JSON.parse(await readFile(path,'utf8'));manifest.host_permissions.push('https://x.com/*','https://video.twimg.com/*');await writeFile(path,JSON.stringify(manifest));}
     context=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--enable-unsafe-extension-debugging']});
+    if(network)await context.tracing.start({screenshots:true,snapshots:true});
     const worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker');const id=new URL(worker.url()).host;
     if(registered){
       await cp(host,join(temporary,'snagly-native.exe'));await cp(fake,join(temporary,'yt-dlp.exe'));await cp(fake,join(temporary,'ffmpeg.exe'));
@@ -47,9 +48,13 @@ async function setup(registered=true,network=false){
       await expect(popup.locator('[data-local-youtube]')).toHaveCount(1);return popup;
     };
     return {context,worker,page,open,temporary,close:async()=>{
-      await context.close();
-      await cleanRegistry();
-      if(resolve(temporary).startsWith(resolve(tmpdir())+sep))await rm(temporary,{recursive:true,force:true});
+      try{
+        if(network)await context.tracing.stop({path:test.info().outputPath('network-trace.zip')});
+      }finally{
+        await context.close();
+        await cleanRegistry();
+        if(resolve(temporary).startsWith(resolve(tmpdir())+sep))await rm(temporary,{recursive:true,force:true});
+      }
     }};
   }catch(error){await context?.close();await cleanRegistry();if(resolve(temporary).startsWith(resolve(tmpdir())+sep))await rm(temporary,{recursive:true,force:true});throw error;}
 }
@@ -204,14 +209,35 @@ test('network observations resolve the chosen blob player without taking a neigh
     await harness.page.route('https://x.com/**',r=>r.fulfill({contentType:'text/html',body:`<article data-testid="tweet"><a href="https://x.com/test/status/1111111111111">Post</a><video id="chosen" poster="https://pbs.twimg.com/ext_tw_video_thumb/${selected}/pu/img/p.jpg"></video></article>`}));
     await harness.page.route('https://video.twimg.com/**',r=>r.fulfill({contentType:'video/mp4',headers:{'access-control-allow-origin':'*'},body:Buffer.from([1,2,3,4])}));
     await harness.page.goto('https://x.com/test/status/1111111111111');
-    await harness.page.evaluate(async ids=>{for(const id of ids)await fetch(`https://video.twimg.com/ext_tw_video/${id}/pu/vid/avc1/320x180/v.mp4?token=preserve`);},[selected,neighbour]);
+    await harness.page.evaluate(async ids=>{
+      document.querySelector('#chosen').src=URL.createObjectURL(new Blob([new Uint8Array([1,2,3,4])],{type:'video/mp4'}));
+      for(const id of ids)await fetch(`https://video.twimg.com/ext_tw_video/${id}/pu/vid/avc1/320x180/v.mp4?token=preserve`);
+    },[selected,neighbour]);
     const tab=await harness.worker.evaluate(async()=> (await chrome.tabs.query({})).find(t=>t.url?.startsWith('https://x.com/')).id);
     const id=new URL(harness.worker.url()).host;const popup=await harness.context.newPage();await popup.goto(`chrome-extension://${id}/popup.html?tab=${tab}`);
     await expect(popup.locator('#media li')).toHaveCount(1);
     await expect(popup.locator('#media')).not.toContainText(neighbour);
     const token=await harness.page.locator('#chosen').getAttribute('data-snagly-selected');
+    // A feed can update its URL after the media request has already completed.
+    // Wait for that notification, rather than assuming its delivery order.
+    await harness.worker.evaluate(tab=>{
+      globalThis.spaUpdateSeen=false;
+      chrome.tabs.onUpdated.addListener((id,change)=>{if(id===tab&&change.url?.includes('view=timeline'))globalThis.spaUpdateSeen=true;});
+    },tab);
+    await harness.page.evaluate(()=>history.pushState({},'','?view=timeline'));
+    await expect.poll(()=>harness.worker.evaluate(()=>globalThis.spaUpdateSeen)).toBe(true);
     const result=await popup.evaluate(request=>chrome.runtime.sendMessage({type:'snagly-network-media',request}),{tabId:tab,pageUrl:harness.page.url(),token});
     expect(result).toHaveLength(1);expect(result[0].url).toContain(selected);expect(result[0].url).toContain('token=preserve');
+    // Reusing a selection marker after a reload must not reuse the old document's
+    // observations, even when its poster and URL are identical.
+    await harness.page.reload();
+    await harness.page.locator('#chosen').evaluate((node,token)=>node.setAttribute('data-snagly-selected',token),token);
+    await harness.page.evaluate(async id=>{await fetch(`https://video.twimg.com/ext_tw_video/${id}/pu/vid/avc1/320x180/v.mp4?token=preserve`);},neighbour);
+    const query={tabId:tab,pageUrl:harness.page.url(),token};
+    const lookup=()=>popup.evaluate(request=>chrome.runtime.sendMessage({type:'snagly-network-media',request}),query);
+    expect(await lookup()).toEqual([]);
+    await harness.page.evaluate(async id=>{await fetch(`https://video.twimg.com/ext_tw_video/${id}/pu/vid/avc1/320x180/v.mp4?token=preserve`);},selected);
+    expect((await lookup()).map(item=>item.url)).toEqual([result[0].url]);
   }finally{await harness.close();}
 });
 
