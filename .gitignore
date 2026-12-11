@@ -47,8 +47,15 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 Thumbs.db
 Desktop.ini
 
+# Locally installed agent skills and Codex configuration
+/.agents/
+/.codex/
+
 # Temporary working files
 /tmp/
 /temp/
 *.tmp
 *.temp
+
+# Native companion build artifacts
+/native/target/

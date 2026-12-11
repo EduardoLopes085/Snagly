@@ -1,20 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-BR">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Snagly</title>
-    <link rel="stylesheet" href="./style.css">
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="./app.css">
   </head>
   <body>
     <main>
-      <header><div><h1>Snagly</h1><p class="tagline">Seu vídeo, no formato que você precisa.</p></div><button id="refresh" type="button"></button></header>
-      <p id="status" role="status"></p>
+      <header class="app-header"><div class="brand"><span class="brand-symbol" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M25 6H12a6 6 0 0 0 0 12h8a4 4 0 0 1 0 8H7M22 3l5 5-5 5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><h1>Snagly</h1><p class="tagline">Da sua aba para você.</p></div></div><div class="header-actions"><button id="open-downloads" type="button">Downloads</button><details id="preferences"><summary>Preferências</summary><div class="preferences-content"><h2>Do seu jeito</h2><p>A aparência muda. Seus downloads continuam.</p><label>Tema<select id="theme-mode" aria-label="Tema"><option value="system">Seguir o sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select></label><label>Movimento<select id="motion-mode" aria-label="Movimento"><option value="system">Respeitar o sistema</option><option value="reduced">Reduzir animações</option></select></label><p id="preferences-notice" role="status"></p></div></details></div></header>
+      <section class="workspace-heading"><div><h2>Sua mídia, pronta para levar.</h2><p>Escolha a qualidade. O download começa automaticamente.</p></div><button id="refresh" type="button"></button></section>
+      <div class="source-row"><span id="source-label">Aba atual</span><span id="media-count">Mídia da aba</span></div>
+      <section class="scan-feedback"><p id="status" role="status"></p><div id="empty-state" hidden><h2>Encontre o vídeo que quer guardar.</h2><p>Abra uma publicação no X, Instagram, Facebook ou YouTube. Em um feed, use o botão direito sobre o vídeo desejado e escolha o Snagly.</p><span class="supported-sites">X / Twitter · Instagram · Facebook · YouTube</span></div></section>
+      <button id="network-detection" type="button" hidden>Ativar detecção de rede neste site</button>
       <ul id="media"></ul>
       <button id="public-player" type="button" hidden></button>
-      <details id="diagnostics" hidden><summary>Dados para diagnosticar esta busca</summary><p>Copie os dados abaixo se o vídeo continuar indisponível.</p><pre id="diagnostic-text"></pre></details>
-      <label class="close-option"><input id="close-after-start" type="checkbox" checked> Fechar o Snagly ao iniciar o download no navegador</label>
-      <p id="rights"></p>
+      <details id="diagnostics" hidden><summary>Dados para diagnóstico</summary><p>Copie os dados abaixo se a busca ou o download falhar.</p><pre id="diagnostic-text"></pre></details>
+      <footer class="app-footer"><label class="close-option"><input id="close-after-start" type="checkbox" checked> Fechar ao iniciar no navegador</label><p id="rights"></p></footer>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>
